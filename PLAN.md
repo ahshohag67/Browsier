@@ -37,3 +37,26 @@ Tick a box only after it works on a real phone.
 
 ## Rule for anyone (person or AI) continuing this
 Work in small steps, keep the build green, update this file after each step.
+
+## Current state (2026-12-28)
+- Branch `v1`, version 0.2. APK build passes. AH installed 0.1 and liked it; 0.2 not yet tested.
+- Goal (AH): finish the whole browser, then fix what testing finds. Build it in batches.
+- Code: `app/src/main/java/app/browsier/` (MainActivity, PullButton, Downloads, Store, Ui). No external libraries yet.
+
+## Who writes what
+Gemini writes self-contained modules in `app/src/main/java/app/browsier/features/` (package `app.browsier.features`).
+Claude wires them into MainActivity and owns every file outside `features/`. Task brief: Notion AI Desk.
+
+| File | Contract |
+| --- | --- |
+| `DownloadEngine.kt` (+ service) | `class DownloadEngine(context: Context)`: `add(url, userAgent?, cookie?, fileName): Long`, `pause(id)`, `resume(id)`, `retry(id)`, `remove(id)`, `items(): List<DownloadItem>`, `var listener: (() -> Unit)?`; `data class DownloadItem(id, name, url, state (RUNNING/PAUSED/FINISHED/FAILED), doneBytes, totalBytes, bytesPerSecond)` |
+| `AdBlocker.kt` | `class AdBlocker(context: Context)`: `var enabled`, `shouldBlock(requestUrl, pageUrl): Boolean` (fast, called off the main thread), `update(onDone: (Boolean) -> Unit)` |
+| `ReaderMode.kt` | `object ReaderMode { val SCRIPT: String }` JavaScript that toggles a clean reading view |
+| `PageScripts.kt` | `object PageScripts { val HIGHLIGHTER: String; val COOKIE_REJECT: String; val DARK_PAGES: String }` |
+
+## Claude's remaining work
+Settings screen, private tabs, offline library, translation, passwords/autofill, site permissions, add-on switches,
+data clearing, start-page pins, task spaces (discuss the name and flow with AH first).
+
+## Not possible or later
+Chrome extensions (WebView cannot run them), VPN, YouTube downloading, server-side compression, account sync (needs a server).
