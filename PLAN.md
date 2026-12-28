@@ -18,6 +18,8 @@ Interactive design preview (layout is not final): https://claude.ai/artifact/Wj8
 - [ ] Bookmarks, history
 - [ ] Simple downloads (Downloading / Finished / Failed)
 - [ ] Find in page, desktop site, share
+- [ ] Data used today, with details
+- [ ] Changeable side buttons and six quick buttons above the pulled bar (long-press)
 
 Tick a box only after it works on a real phone.
 

@@ -10,6 +10,8 @@ import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.view.Gravity
 import android.view.View
@@ -34,6 +36,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class Tab(var title: String = "", var url: String = "") {
     var web: WebView? = null
@@ -52,9 +57,17 @@ class MainActivity : Activity(), PullButton.Listener {
     private lateinit var dock: LinearLayout
     private lateinit var tray: HorizontalScrollView
     private lateinit var sheet: ScrollView
-    private lateinit var meter: android.widget.TextView
-    private lateinit var back: android.widget.TextView
-    private lateinit var forward: android.widget.TextView
+    private lateinit var quick: LinearLayout
+    private val slots = mutableListOf<android.widget.TextView>()
+    private val ticker = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            countData()
+            updateBar()
+            ticker.postDelayed(this, 2000)
+        }
+    }
+    private var lastBytes = 0L
 
     private val tabs = mutableListOf<Tab>()
     private var index = 0
@@ -72,7 +85,8 @@ class MainActivity : Activity(), PullButton.Listener {
         super.onCreate(savedInstanceState)
         store = Store(this)
         downloads = Downloads(this, store)
-        startBytes = received()
+        startBytes = traffic()
+        lastBytes = startBytes
         store.links("tabs").forEach { tabs += Tab(it.title, it.url) }
         if (tabs.isEmpty()) tabs += Tab()
         index = store.currentTab.coerceIn(0, tabs.lastIndex)
@@ -123,18 +137,18 @@ class MainActivity : Activity(), PullButton.Listener {
         menu = ScrollView(this)
         menu.background = rounded(color(R.color.bg), 24)
         menu.visibility = View.INVISIBLE
-        root.addView(menu, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(4), dp(4), dp(4), 0) })
+        root.addView(menu, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(4), dp(4), dp(4), trayHeight + dp(136)) })
 
         dock = column()
         val bar = row()
         bar.background = rounded(color(R.color.cap), 26)
         bar.setPadding(dp(6), dp(6), dp(6), dp(6))
-        meter = barButton("0 MB") { toast("Data received by Browsier since it opened (approximate)") }
-        meter.textSize = 11f
-        back = barButton("‹") { tab.web?.let { if (it.canGoBack()) it.goBack() else goHome() } }
-        forward = barButton("›") { goForward() }
-        back.textSize = 24f
-        forward.textSize = 24f
+        slots.clear()
+        repeat(4) { i ->
+            val view = barButton("") { run(slotId(i)) }
+            view.setOnLongClickListener { choose("slot$i", SIDE_DEFAULTS[i]); true }
+            slots += view
+        }
         val pull = PullButton(this, this)
         pull.background = rounded((color(R.color.capink) and 0x00FFFFFF) or 0x24000000, 16)
         val handle = View(this)
@@ -142,16 +156,17 @@ class MainActivity : Activity(), PullButton.Listener {
         pull.add(handle, dp(30), dp(3))
         pull.add(text("Search", 11f, color(R.color.capink), true), -2, -2)
         pull.setOnClickListener { if (open > 0f) settle(false) else searchSheet() }
-        val files = barButton("↓") { downloadSheet() }
-        files.textSize = 22f
-        files.contentDescription = "Downloads"
-        back.contentDescription = "Back"
-        forward.contentDescription = "Forward"
-        bar.add(meter, dp(54), dp(44))
-        bar.add(back, dp(40), dp(44))
+        bar.add(slots[0], dp(52), dp(44))
+        bar.add(slots[1], dp(40), dp(44))
         bar.add(pull, 0, dp(44), 1f, 0)
-        bar.add(forward, dp(40), dp(44))
-        bar.add(files, dp(48), dp(44))
+        bar.add(slots[2], dp(40), dp(44))
+        bar.add(slots[3], dp(48), dp(44))
+        quick = row()
+        quick.background = rounded(color(R.color.bg), 22)
+        quick.setPadding(dp(4), dp(4), dp(4), dp(4))
+        quick.visibility = View.INVISIBLE
+        dock.add(quick, -1, dp(62))
+        (quick.layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6)
         dock.add(bar, -1, dp(56))
         tray = HorizontalScrollView(this)
         tray.isHorizontalScrollBarEnabled = false
@@ -211,10 +226,13 @@ class MainActivity : Activity(), PullButton.Listener {
         dock.animate().cancel()
         menu.animate().cancel()
         scrim.animate().cancel()
+        quick.animate().cancel()
         open = value
         val visible = if (value > 0f) View.VISIBLE else View.INVISIBLE
         menu.visibility = visible
         tray.visibility = visible
+        quick.visibility = visible
+        quick.alpha = value
         scrim.visibility = if (value > 0f) View.VISIBLE else View.GONE
         dock.translationY = (1 - value) * trayHeight
         menu.translationY = (1 - value) * menuHidden()
@@ -228,6 +246,8 @@ class MainActivity : Activity(), PullButton.Listener {
         }
         if (!show && open == 0f) return
         open = if (show) 1f else 0f
+        quick.animate().alpha(if (show) 1f else 0f).setDuration(if (show) 420L else 180L)
+            .withEndAction { if (!show) quick.visibility = View.INVISIBLE }.start()
         dock.animate().translationY(if (show) 0f else trayHeight.toFloat()).setInterpolator(soft).setDuration(420).withEndAction(null).start()
         menu.animate().translationY(if (show) 0f else menuHidden()).setInterpolator(soft).setDuration(420)
             .withEndAction { if (!show) { menu.visibility = View.INVISIBLE; tray.visibility = View.INVISIBLE } }.start()
@@ -236,6 +256,7 @@ class MainActivity : Activity(), PullButton.Listener {
     }
 
     private fun refreshPanels() {
+        refreshQuick()
         // Menu from the top
         val grid = GridLayout(this)
         grid.columnCount = 4
@@ -307,12 +328,125 @@ class MainActivity : Activity(), PullButton.Listener {
 
     private fun updateBar() {
         val web = tab.web
-        meter.text = "${(received() - startBytes) / 1048576} MB"
-        back.alpha = if (tab.url.isNotEmpty()) 1f else 0.3f
-        forward.alpha = if (web != null && (web.canGoForward() || tab.url.isEmpty())) 1f else 0.3f
+        slots.forEachIndexed { i, view ->
+            val action = action(slotId(i))
+            view.text = if (action.id == "data") "${size(today())}\ntoday" else action.icon
+            view.textSize = if (action.id == "data") 10f else 22f
+            view.contentDescription = action.label
+            view.alpha = when (action.id) {
+                "back" -> if (tab.url.isNotEmpty()) 1f else 0.3f
+                "forward" -> if (web?.canGoForward() == true) 1f else 0.3f
+                else -> 1f
+            }
+        }
     }
 
-    private fun received() = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
+    // region data meter
+
+    /** Bytes received and sent by this app, as Android counts them. */
+    private fun traffic(): Long {
+        val uid = Process.myUid()
+        return TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L) + TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+    }
+
+    private fun day() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun today() = store.dataFor(day())
+
+    private fun countData() {
+        val now = traffic()
+        if (now > lastBytes) store.setData(day(), today() + (now - lastBytes))
+        lastBytes = now
+    }
+
+    private fun size(bytes: Long): String {
+        val mb = bytes / 1048576.0
+        return when {
+            mb < 10 -> String.format(Locale.US, "%.1f MB", mb)
+            mb < 1024 -> "${mb.toLong()} MB"
+            else -> String.format(Locale.US, "%.2f GB", mb / 1024)
+        }
+    }
+
+    private fun dataSheet() {
+        countData()
+        showSheet("Data used") { box ->
+            listOf("Today" to today(), "Since Browsier opened" to (traffic() - startBytes).coerceAtLeast(0L)).forEach { (label, bytes) ->
+                val card = column()
+                card.background = rounded(color(R.color.page), 16)
+                card.setPadding(dp(14), dp(10), dp(14), dp(10))
+                card.add(text(label, 12f, color(R.color.mute)))
+                card.add(text(size(bytes), 26f, bold = true))
+                box.add(card, margin = 4)
+            }
+            box.add(text("Download + upload, counted by Android for this app. It may not include files saved by the system downloader.", 12f, color(R.color.mute)), margin = 8)
+        }
+    }
+
+    // endregion
+
+    // region customizable buttons
+
+    private class Action(val id: String, val icon: String, val label: String, val run: () -> Unit)
+
+    private val actions by lazy {
+        listOf(
+            Action("back", "‹", "Back") { tab.web?.let { if (it.canGoBack()) it.goBack() else goHome() }; Unit },
+            Action("forward", "›", "Forward") { goForward() },
+            Action("downloads", "↓", "Downloads") { downloadSheet() },
+            Action("data", "◔", "Data used") { dataSheet() },
+            Action("newtab", "＋", "New tab") { newTab() },
+            Action("closetab", "×", "Close tab") { closeTab() },
+            Action("reload", "↻", "Reload") { tab.web?.reload(); Unit },
+            Action("home", "⌂", "Home") { goHome() },
+            Action("bookmark", "☆", "Bookmark") { toggleBookmark() },
+            Action("bookmarks", "★", "Bookmarks") { linkSheet("Bookmarks", "bookmarks") },
+            Action("history", "◷", "History") { linkSheet("History", "history") },
+            Action("share", "↗", "Share") { share() },
+            Action("find", "⌕", "Find") { findSheet() },
+            Action("desktop", "▭", "Desktop site") { toggleDesktop() }
+        )
+    }
+
+    private fun action(id: String) = actions.firstOrNull { it.id == id } ?: actions[0]
+
+    private fun slotId(i: Int) = store.button("slot$i", SIDE_DEFAULTS[i])
+
+    private fun run(id: String) {
+        settle(false)
+        action(id).run()
+        updateBar()
+    }
+
+    /** Long-press a button to pick what it does. */
+    private fun choose(key: String, fallback: String) {
+        val current = actions.indexOfFirst { it.id == store.button(key, fallback) }
+        AlertDialog.Builder(this)
+            .setTitle("Change this button")
+            .setSingleChoiceItems(actions.map { "${it.icon}  ${it.label}" }.toTypedArray(), current) { dialog, which ->
+                store.setButton(key, actions[which].id)
+                refreshQuick()
+                updateBar()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    /** The six buttons that appear above the bar when it is pulled up. */
+    private fun refreshQuick() {
+        quick.removeAllViews()
+        QUICK_DEFAULTS.forEachIndexed { i, fallback ->
+            val action = action(store.button("quick$i", fallback))
+            val view = button("${action.icon}\n${action.label}") { run(action.id) }
+            view.textSize = 10f
+            view.maxLines = 2
+            view.setPadding(dp(1), dp(4), dp(1), dp(4))
+            view.setOnLongClickListener { choose("quick$i", fallback); true }
+            quick.add(view, 0, -1, 1f, 2)
+        }
+    }
+
+    // endregion
 
     private fun switchTo(target: Int, direction: Int) {
         index = target
@@ -692,8 +826,15 @@ class MainActivity : Activity(), PullButton.Listener {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        ticker.post(tick)
+    }
+
     override fun onPause() {
         super.onPause()
+        ticker.removeCallbacks(tick)
+        countData()
         store.save("tabs", tabs.map { Link(it.title, it.url) })
         store.currentTab = index
         CookieManager.getInstance().flush()
@@ -706,5 +847,7 @@ class MainActivity : Activity(), PullButton.Listener {
 
     private companion object {
         const val FILE_REQUEST = 1
+        val SIDE_DEFAULTS = listOf("data", "back", "forward", "downloads")
+        val QUICK_DEFAULTS = listOf("newtab", "reload", "home", "bookmark", "share", "find")
     }
 }

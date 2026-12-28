@@ -34,6 +34,14 @@ class Store(context: Context) {
         save("history", list.take(500))
     }
 
+    /** Which action a customizable button runs. */
+    fun button(key: String, fallback: String) = prefs.getString("button_$key", null) ?: fallback
+    fun setButton(key: String, id: String) = prefs.edit().putString("button_$key", id).apply()
+
+    /** Data used on one day; only the current day is kept. */
+    fun dataFor(day: String) = if (prefs.getString("data_day", null) == day) prefs.getLong("data_bytes", 0L) else 0L
+    fun setData(day: String, bytes: Long) = prefs.edit().putString("data_day", day).putLong("data_bytes", bytes).apply()
+
     var currentTab: Int
         get() = prefs.getInt("tab", 0)
         set(value) = prefs.edit().putInt("tab", value).apply()
