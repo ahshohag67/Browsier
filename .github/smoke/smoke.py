@@ -1,5 +1,5 @@
 """Installs the APK on an emulator, taps through the main features and saves screenshots."""
-import re, subprocess, sys, time, os
+import base64, re, subprocess, sys, time, os
 
 OUT = "smoke-out"
 os.makedirs(OUT, exist_ok=True)
@@ -48,6 +48,13 @@ def shot(name):
     with open(f"{OUT}/{name}.png", "wb") as f:
         f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
 
+def publish():
+    """Small copies of the screenshots go into the log, so they can be read without the artifact."""
+    for name in sorted(os.listdir(OUT)):
+        if name.endswith(".png"):
+            data = subprocess.run(["convert", f"{OUT}/{name}", "-resize", "300x", "-quality", "55", "jpg:-"], capture_output=True).stdout
+            print(f"IMG {name[:-4]} {base64.b64encode(data).decode()}")
+
 def back(wait=1):
     adb("shell", "input", "keyevent", "4")
     time.sleep(wait)
@@ -79,6 +86,7 @@ time.sleep(8)
 shot("01-home"); check("home opens", "Library")
 
 open_url("https://example.com")
+nodes(); time.sleep(4)  # the first dump switches on the WebView's accessibility tree
 shot("02-page"); check("page loads", "Example Domain")
 
 pull_up(); shot("03-pulled"); check("menu shows", "Settings"); back()
@@ -108,5 +116,6 @@ if crashes:
     start = next(i for i, l in enumerate(log.splitlines()) if "FATAL EXCEPTION" in l or "ANR in app.browsier" in l)
     print("\n".join(log.splitlines()[start:start + 30]))
     failures.append("crash")
+publish()
 print("RESULT:", "all passed" if not failures else f"failed: {failures}")
 sys.exit(1 if failures else 0)
