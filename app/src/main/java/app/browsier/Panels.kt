@@ -214,7 +214,7 @@ fun MainActivity.librarySheet() {
     showSheet("Offline library") { box ->
         val pages = store.links("library")
         val bytes = libraryDir().listFiles()?.sumOf { it.length() } ?: 0L
-        box.add(text("${pages.size} pages · ${String.format(Locale.US, "%.1f MB", bytes / 1048576.0)}. Hold a page to delete it.", 12f, color(R.color.mute)), margin = 4)
+        box.add(text("${pages.size} ${if (pages.size == 1) "page" else "pages"} · ${String.format(Locale.US, "%.1f MB", bytes / 1048576.0)}. Hold a page to delete it.", 12f, color(R.color.mute)), margin = 4)
         if (pages.isEmpty()) box.add(text("Use \"Save offline\" in the menu to keep a page here.", 13f, color(R.color.mute)), margin = 8)
         pages.forEach { page ->
             val view = button(page.title) { hideSheet(); load(page.url) }

@@ -14,6 +14,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.text.SpannableString
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -743,7 +745,8 @@ open class MainActivity : Activity(), PullButton.Listener {
             features.forEach { (label, open) ->
                 val pin = button(label, color(R.color.bg)) { open() }
                 pin.textSize = 12f
-                pins.add(pin, 0, dp(64), 1f, 3)
+                pin.text = SpannableString(label).apply { setSpan(RelativeSizeSpan(1.9f), 0, label.indexOf('\n'), 0) }
+                pins.add(pin, 0, dp(72), 1f, 3)
             }
             box.add(pins, margin = 4)
         }
