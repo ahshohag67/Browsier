@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.graphics.Bitmap
 import android.net.TrafficStats
 import android.net.Uri
@@ -22,6 +23,9 @@ import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.WebResourceResponse
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -36,6 +40,10 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Toast
+import app.browsier.features.AdBlocker
+import app.browsier.features.PageScripts
+import app.browsier.features.ReaderMode
+import java.io.ByteArrayInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,9 +53,14 @@ class Tab(var title: String = "", var url: String = "") {
     var desktop = false
 }
 
-class MainActivity : Activity(), PullButton.Listener {
-    private lateinit var store: Store
-    private lateinit var downloads: Downloads
+open class MainActivity : Activity(), PullButton.Listener {
+    open val isPrivate: Boolean get() = false
+    internal lateinit var store: Store
+    internal lateinit var downloads: Downloads
+    internal lateinit var adBlocker: AdBlocker
+    private lateinit var permissions: SitePermissions
+    private var downloadsOpen = false
+    private var upgraded = ""
 
     private lateinit var pageHost: FrameLayout
     private lateinit var home: ScrollView
@@ -83,18 +96,42 @@ class MainActivity : Activity(), PullButton.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = Store(this)
-        downloads = Downloads(this, store)
+        store = Store(this, isPrivate)
+        downloads = Downloads(this, isPrivate)
+        adBlocker = AdBlocker(applicationContext)
+        permissions = SitePermissions(this, store)
         startBytes = traffic()
         lastBytes = startBytes
-        store.links("tabs").forEach { tabs += Tab(it.title, it.url) }
+        if (!isPrivate && store.flag("restore", true)) store.links("tabs").forEach { tabs += Tab(it.title, it.url) }
         if (tabs.isEmpty()) tabs += Tab()
         index = store.currentTab.coerceIn(0, tabs.lastIndex)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         buildLayout()
         show()
         if (savedInstanceState == null) openFrom(intent)
+        downloads.listener = { if (downloadsOpen && !downloads.refresh()) downloadSheet() }
+        refreshAdListsIfDue()
     }
+
+    /** Filter lists are a few MB, so they refresh by themselves only on unmetered networks. */
+    private fun refreshAdListsIfDue() {
+        if (isPrivate || !adBlocker.enabled) return
+        if (System.currentTimeMillis() - store.long("adblock_updated") < 7 * 24 * 3600_000L) return
+        if ((getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered) return
+        updateAdBlocker(false)
+    }
+
+    internal fun updateAdBlocker(announce: Boolean) {
+        if (announce) toast("Updating filter lists…")
+        adBlocker.update { ok ->
+            if (ok) store.setLong("adblock_updated", System.currentTimeMillis())
+            if (announce) toast(if (ok) "Filter lists updated" else "Could not update the lists")
+        }
+    }
+
+    internal fun currentWeb() = tab.web
+    internal fun currentUrl() = tab.url
+    internal fun currentTitle() = tab.title.ifEmpty { tab.url }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -260,7 +297,7 @@ class MainActivity : Activity(), PullButton.Listener {
         // Menu from the top
         val grid = GridLayout(this)
         grid.columnCount = 4
-        val items = listOf<Pair<String, () -> Unit>>(
+        val items = mutableListOf<Pair<String, () -> Unit>>(
             "New tab" to { newTab() },
             "Close tab" to { closeTab() },
             "Home" to { goHome() },
@@ -268,10 +305,19 @@ class MainActivity : Activity(), PullButton.Listener {
             (if (isBookmarked()) "Unbookmark" else "Bookmark") to { toggleBookmark() },
             "Bookmarks" to { linkSheet("Bookmarks", "bookmarks") },
             "History" to { linkSheet("History", "history") },
+            "Downloads" to { downloadSheet() },
+            "Save offline" to { saveOffline() },
+            "Library" to { librarySheet() },
             "Share" to { share() },
             "Find" to { findSheet() },
+            "Translate" to { translate() },
             (if (tab.desktop) "Mobile site" else "Desktop site") to { toggleDesktop() }
         )
+        if (store.flag("reader", true)) items += "Reader" to { script(ReaderMode.SCRIPT) }
+        if (store.flag("highlighter", false)) items += "Highlight" to { script(PageScripts.HIGHLIGHTER) }
+        if (store.flag("dark", false)) items += "Dark page" to { script(PageScripts.DARK_PAGES) }
+        if (!isPrivate && Build.VERSION.SDK_INT >= 28) items += "Private" to { openPrivate() }
+        if (!isPrivate) items += "Settings" to { settingsSheet() }
         val cell = (resources.displayMetrics.widthPixels - dp(24)) / 4 - dp(8)
         items.forEach { (label, action) ->
             val view = button(label) { settle(false); action() }
@@ -311,6 +357,36 @@ class MainActivity : Activity(), PullButton.Listener {
 
     // region tabs and pages
 
+    private fun openPrivate() {
+        startActivity(Intent(this, PrivateActivity::class.java))
+    }
+
+    private fun script(js: String) {
+        val web = tab.web ?: return toast("Open a page first")
+        web.evaluateJavascript(js, null)
+    }
+
+    private fun translate() {
+        if (!tab.url.startsWith("http")) return toast("Open a web page first")
+        val language = store.string("language", "").ifEmpty { Locale.getDefault().language }
+        load("https://translate.google.com/translate?sl=auto&tl=$language&u=" + Uri.encode(tab.url))
+    }
+
+    private fun isSaved(url: String) = url.startsWith(Uri.fromFile(libraryDir()).toString())
+
+    /** Saved pages may read their own file but never run scripts. */
+    private fun prepare(web: WebView, url: String) {
+        val saved = isSaved(url)
+        web.settings.allowFileAccess = saved
+        web.settings.javaScriptEnabled = !saved && store.flag("js", true)
+        web.settings.textZoom = store.number("zoom", 100)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, !store.flag("block3p", true))
+    }
+
+    internal fun applySettings() {
+        tabs.forEach { t -> t.web?.let { prepare(it, t.url) } }
+    }
+
     private fun show() {
         tabs.forEach { it.web?.visibility = View.GONE }
         if (tab.url.isEmpty()) {
@@ -318,7 +394,7 @@ class MainActivity : Activity(), PullButton.Listener {
             home.visibility = View.VISIBLE
         } else {
             home.visibility = View.GONE
-            val web = tab.web ?: createWeb(tab).also { it.loadUrl(tab.url) }
+            val web = tab.web ?: createWeb(tab).also { prepare(it, tab.url); it.loadUrl(tab.url) }
             web.visibility = View.VISIBLE
         }
         progress.visibility = View.GONE
@@ -379,7 +455,7 @@ class MainActivity : Activity(), PullButton.Listener {
                 card.add(text(size(bytes), 26f, bold = true))
                 box.add(card, margin = 4)
             }
-            box.add(text("Download + upload, counted by Android for this app. It may not include files saved by the system downloader.", 12f, color(R.color.mute)), margin = 8)
+            box.add(text("Download + upload, counted by Android for this app, including downloads.", 12f, color(R.color.mute)), margin = 8)
         }
     }
 
@@ -404,6 +480,9 @@ class MainActivity : Activity(), PullButton.Listener {
             Action("history", "◷", "History") { linkSheet("History", "history") },
             Action("share", "↗", "Share") { share() },
             Action("find", "⌕", "Find") { findSheet() },
+            Action("library", "▤", "Library") { librarySheet() },
+            Action("save", "⤓", "Save offline") { saveOffline() },
+            Action("translate", "⇄", "Translate") { translate() },
             Action("desktop", "▭", "Desktop site") { toggleDesktop() }
         )
     }
@@ -498,18 +577,23 @@ class MainActivity : Activity(), PullButton.Listener {
         if (web.canGoForward()) web.goForward()
     }
 
-    private fun load(input: String) {
+    internal fun load(input: String) {
         val value = input.trim()
         if (value.isEmpty()) return
-        val url = when {
+        var url = when {
+            isSaved(value) -> value
             value.startsWith("http://") || value.startsWith("https://") -> value
             !value.contains(" ") && value.contains(".") -> "https://$value"
-            else -> "https://duckduckgo.com/?q=" + Uri.encode(value)
+            else -> (SEARCH_ENGINES[store.string("search", "DuckDuckGo")] ?: SEARCH_ENGINES.getValue("DuckDuckGo")) + Uri.encode(value)
         }
+        if (store.flag("https", false) && url.startsWith("http://")) url = "https://" + url.removePrefix("http://")
         tab.url = url
         tab.title = value
         val web = tab.web
-        if (web == null) show() else web.loadUrl(url)
+        if (web == null) show() else {
+            prepare(web, url)
+            web.loadUrl(url)
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -526,10 +610,22 @@ class MainActivity : Activity(), PullButton.Listener {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
+        web.importantForAutofill =
+            if (isPrivate) View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else View.IMPORTANT_FOR_AUTOFILL_YES
+        web.settings.setGeolocationEnabled(true)
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
+                if (uri.scheme == "http" && request.isForMainFrame && store.flag("https", false)) {
+                    val secure = "https://" + uri.toString().substringAfter("://")
+                    // A site that sends HTTPS back to HTTP would loop forever.
+                    if (secure == upgraded) toast("This site has no secure version")
+                    else {
+                        upgraded = secure
+                        view.loadUrl(secure)
+                    }
+                    return true
+                }
                 if (uri.scheme == "http" || uri.scheme == "https") return false
                 // Only hand a few harmless kinds of link to other apps, and only after a tap.
                 if (request.hasGesture() && uri.scheme in listOf("mailto", "tel", "sms", "market")) {
@@ -542,19 +638,33 @@ class MainActivity : Activity(), PullButton.Listener {
                 return true
             }
 
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (request.isForMainFrame || !adBlocker.shouldBlock(request.url.toString(), t.url)) return null
+                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 t.url = url
+                prepare(view, url)
                 if (t === tabs.getOrNull(index)) updateBar()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 t.url = url
-                t.title = view.title ?: url
-                store.addHistory(Link(t.title, url))
+                if (!isSaved(url)) {
+                    t.title = view.title ?: url
+                    store.addHistory(Link(t.title, url))
+                    if (store.flag("cookies", false)) view.evaluateJavascript(PageScripts.COOKIE_REJECT, null)
+                }
                 if (t === tabs.getOrNull(index)) updateBar()
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) = permissions.request(request)
+
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) =
+                permissions.location(origin, callback)
+
             override fun onProgressChanged(view: WebView, value: Int) {
                 if (t !== tabs.getOrNull(index)) return
                 progress.progress = value
@@ -584,11 +694,16 @@ class MainActivity : Activity(), PullButton.Listener {
             override fun onHideCustomView() = exitFullScreen()
         }
         web.setDownloadListener { url, userAgent, disposition, mime, _ ->
-            downloads.start(url, userAgent, disposition, mime)
+            downloads.start(url, userAgent, CookieManager.getInstance().getCookie(url), disposition, mime)
         }
         t.web = web
         pageHost.addView(web, FrameLayout.LayoutParams(-1, -1))
         return web
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        this.permissions.result(requestCode, grantResults)
     }
 
     private fun exitFullScreen() {
@@ -613,7 +728,25 @@ class MainActivity : Activity(), PullButton.Listener {
     private fun drawHome() {
         val box = column()
         box.setPadding(dp(16), dp(20), dp(16), dp(20))
-        box.add(text("Browsier", 30f, bold = true))
+        box.add(text(if (isPrivate) "Private window" else "Browsier", 30f, bold = true))
+        if (isPrivate) {
+            box.add(text("History, cookies and tabs from this window are erased when you close it. Sites and your network can still see you. Downloaded files stay.", 13f, color(R.color.mute)), margin = 6)
+            box.add(button("Close private window") { finish() }, margin = 6)
+        } else {
+            val pins = row()
+            val features = mutableListOf<Pair<String, () -> Unit>>(
+                "▤\nLibrary" to { librarySheet() },
+                "⊞\nAdd-ons" to { addOnSheet() },
+                "◔\nData" to { dataSheet() }
+            )
+            if (Build.VERSION.SDK_INT >= 28) features += "◐\nPrivate" to { openPrivate() }
+            features.forEach { (label, open) ->
+                val pin = button(label, color(R.color.bg)) { open() }
+                pin.textSize = 12f
+                pins.add(pin, 0, dp(64), 1f, 3)
+            }
+            box.add(pins, margin = 4)
+        }
         box.add(text("Shortcuts", 15f, bold = true), margin = 6)
         val shorts = store.links("shortcuts", listOf(
             Link("Wikipedia", "https://wikipedia.org"),
@@ -655,7 +788,8 @@ class MainActivity : Activity(), PullButton.Listener {
         home.addView(box)
     }
 
-    private fun showSheet(title: String, fill: (LinearLayout) -> Unit) {
+    internal fun showSheet(title: String, fill: (LinearLayout) -> Unit) {
+        downloadsOpen = false
         settle(false)
         val box = column()
         box.setPadding(dp(12), dp(14), dp(12), dp(12))
@@ -675,7 +809,8 @@ class MainActivity : Activity(), PullButton.Listener {
         }
     }
 
-    private fun hideSheet() {
+    internal fun hideSheet() {
+        downloadsOpen = false
         if (sheet.visibility != View.VISIBLE) return
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(sheet.windowToken, 0)
         sheet.visibility = View.GONE
@@ -775,8 +910,8 @@ class MainActivity : Activity(), PullButton.Listener {
     private fun downloadSheet() {
         showSheet("Downloads") { box ->
             downloads.render(box) { downloadSheet() }
-            box.add(button("Refresh") { downloadSheet() }, margin = 3)
         }
+        downloadsOpen = true
     }
 
     // endregion
@@ -785,6 +920,8 @@ class MainActivity : Activity(), PullButton.Listener {
 
     private fun toggleBookmark() {
         if (tab.url.isEmpty()) return toast("Open a page first")
+        if (isPrivate) return toast("Bookmarks can't be saved from a private window")
+        if (isSaved(tab.url)) return toast("This page is already in your library")
         val list = store.links("bookmarks")
         if (list.removeAll { it.url == tab.url }) toast("Bookmark removed")
         else {
@@ -810,7 +947,7 @@ class MainActivity : Activity(), PullButton.Listener {
         web.reload()
     }
 
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    internal fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -841,6 +978,7 @@ class MainActivity : Activity(), PullButton.Listener {
     }
 
     override fun onDestroy() {
+        downloads.listener = null
         tabs.forEach { destroy(it) }
         super.onDestroy()
     }

@@ -1,0 +1,238 @@
+package app.browsier
+
+import android.app.AlertDialog
+import android.app.role.RoleManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.Gravity
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.widget.LinearLayout
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Settings, add-ons, offline library and data clearing. */
+
+val SEARCH_ENGINES = linkedMapOf(
+    "DuckDuckGo" to "https://duckduckgo.com/?q=",
+    "Google" to "https://www.google.com/search?q=",
+    "Bing" to "https://www.bing.com/search?q=",
+    "Brave" to "https://search.brave.com/search?q=",
+    "Startpage" to "https://www.startpage.com/do/search?q="
+)
+
+private val LANGUAGES = linkedMapOf(
+    "" to "Phone language", "ar" to "Arabic", "bn" to "Bengali", "de" to "German", "en" to "English",
+    "es" to "Spanish", "fr" to "French", "hi" to "Hindi", "id" to "Indonesian", "it" to "Italian",
+    "ja" to "Japanese", "ko" to "Korean", "pt" to "Portuguese", "ru" to "Russian", "tr" to "Turkish",
+    "ur" to "Urdu", "vi" to "Vietnamese", "zh-CN" to "Chinese"
+)
+
+private fun MainActivity.entry(box: LinearLayout, title: String, detail: String, onClick: () -> Unit) {
+    val view = button(if (detail.isEmpty()) title else "$title\n$detail", onClick = onClick)
+    view.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+    box.add(view, margin = 3)
+}
+
+private fun MainActivity.switch(box: LinearLayout, title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) =
+    entry(box, "$title · ${if (on) "On" else "Off"}", detail) { change(!on) }
+
+private fun MainActivity.pick(title: String, names: List<String>, current: Int, chosen: (Int) -> Unit) {
+    AlertDialog.Builder(this)
+        .setTitle(title)
+        .setSingleChoiceItems(names.toTypedArray(), current) { dialog, which -> dialog.dismiss(); chosen(which) }
+        .show()
+}
+
+fun MainActivity.settingsSheet() {
+    showSheet("Settings") { box ->
+        fun redraw() { applySettings(); settingsSheet() }
+        fun flag(title: String, detail: String, key: String, fallback: Boolean) =
+            switch(box, title, detail, store.flag(key, fallback)) { store.setFlag(key, it); redraw() }
+
+        val search = store.string("search", "DuckDuckGo")
+        entry(box, "Search engine", search) {
+            val names = SEARCH_ENGINES.keys.toList()
+            pick("Search engine", names, names.indexOf(search)) { store.setString("search", names[it]); redraw() }
+        }
+        flag("Keep tabs", "Reopen your tabs next time", "restore", true)
+        flag("HTTPS only", "Always use the encrypted version of a site", "https", false)
+        flag("JavaScript", "Turning it off breaks many sites", "js", true)
+        flag("Block third-party cookies", "Stops most cross-site tracking", "block3p", true)
+
+        val zoom = store.number("zoom", 100)
+        entry(box, "Text size", "$zoom%") {
+            val sizes = listOf(80, 90, 100, 115, 130, 150, 175)
+            pick("Text size", sizes.map { "$it%" }, sizes.indexOf(zoom)) { store.setNumber("zoom", sizes[it]); redraw() }
+        }
+        val language = store.string("language", "")
+        entry(box, "Translate to", LANGUAGES[language] ?: language) {
+            val codes = LANGUAGES.keys.toList()
+            pick("Translate to", LANGUAGES.values.toList(), codes.indexOf(language)) { store.setString("language", codes[it]); redraw() }
+        }
+
+        box.add(text("Downloads", 13f, color(R.color.mute), true), margin = 6)
+        switch(box, "Wi-Fi only", "Pause downloads on mobile data", downloads.wifiOnly) { downloads.wifiOnly = it; redraw() }
+        val limits = listOf(0L, 102_400L, 512_000L, 1_048_576L, 5_242_880L)
+        val limitNames = listOf("No limit", "100 KB/s", "500 KB/s", "1 MB/s", "5 MB/s")
+        entry(box, "Speed limit", limitNames.getOrElse(limits.indexOf(downloads.speedLimit)) { "Custom" }) {
+            pick("Speed limit", limitNames, limits.indexOf(downloads.speedLimit)) { downloads.speedLimit = limits[it]; redraw() }
+        }
+        entry(box, "Connections per file", "${downloads.parts}") {
+            val counts = listOf(1, 2, 4, 6, 8)
+            pick("Connections per file", counts.map { "$it" }, counts.indexOf(downloads.parts)) { downloads.parts = counts[it]; redraw() }
+        }
+
+        box.add(text("Privacy", 13f, color(R.color.mute), true), margin = 6)
+        entry(box, "Clear browsing data", "History, cookies, cache and more") { clearData() }
+        entry(box, "Site permissions", "Camera, microphone, location") { permissionSheet() }
+        entry(box, "Passwords and autofill", "Browsier uses your phone's password manager") {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:$packageName")))
+            }.onFailure { toast("Open your phone settings and search for Autofill") }
+        }
+        entry(box, "Default browser", "Open links from other apps in Browsier") { makeDefault() }
+        entry(box, "About", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}") {
+            AlertDialog.Builder(this)
+                .setTitle("Browsier")
+                .setMessage("Free and open-source.\ngithub.com/ahshohag67/Browsier\n\nTranslation opens the page through Google Translate.")
+                .setPositiveButton("OK", null)
+                .show()
+        }
+    }
+}
+
+private fun MainActivity.makeDefault() {
+    runCatching {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles.isRoleHeld(RoleManager.ROLE_BROWSER)) toast("Browsier is already your default browser")
+            else startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER), 92)
+        } else {
+            startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        }
+    }.onFailure { toast("Choose Browsier in your phone's default apps settings") }
+}
+
+private fun MainActivity.permissionSheet() {
+    showSheet("Site permissions") { box ->
+        val keys = store.permissionKeys()
+        if (keys.isEmpty()) box.add(text("No site has asked yet.", 13f, color(R.color.mute)), margin = 8)
+        else box.add(text("Tap one to forget it.", 12f, color(R.color.mute)), margin = 4)
+        keys.forEach { key ->
+            val (_, origin, kind) = key.split("|")
+            val answer = if (store.permissionValue(key)) "Allowed" else "Blocked"
+            entry(box, origin, "$kind · $answer") { store.forgetPermission(key); permissionSheet() }
+        }
+    }
+}
+
+private fun MainActivity.clearData() {
+    val names = arrayOf("History", "Cookies and site data (signs you out)", "Cached files", "Download list (files stay)", "Site permissions")
+    val chosen = booleanArrayOf(true, false, true, false, false)
+    AlertDialog.Builder(this)
+        .setTitle("Clear browsing data")
+        .setMultiChoiceItems(names, chosen) { _, which, on -> chosen[which] = on }
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("Clear") { _, _ ->
+            if (chosen[0]) store.save("history", emptyList())
+            if (chosen[1]) {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+                WebStorage.getInstance().deleteAllData()
+            }
+            if (chosen[2]) WebView(this).apply { clearCache(true); destroy() }
+            if (chosen[3]) downloads.clearList()
+            if (chosen[4]) store.permissionKeys().forEach { store.forgetPermission(it) }
+            toast("Cleared")
+        }
+        .show()
+}
+
+fun MainActivity.addOnSheet() {
+    if (isPrivate) return toast("Change add-ons from a normal window")
+    showSheet("Add-ons") { box ->
+        fun addOn(title: String, detail: String, key: String, fallback: Boolean) =
+            switch(box, title, detail, store.flag(key, fallback)) { store.setFlag(key, it); addOnSheet() }
+
+        switch(box, "Ad blocker", "${String.format(Locale.US, "%,d", adBlocker.ruleCount())} blocked addresses loaded", adBlocker.enabled) {
+            adBlocker.enabled = it
+            addOnSheet()
+        }
+        if (adBlocker.enabled) {
+            val updated = store.long("adblock_updated")
+            val last = if (updated == 0L) "Never updated. Downloads several MB." else "Updated ${DateFormat.getDateInstance().format(Date(updated))}"
+            entry(box, "Update filter lists now", last) { updateAdBlocker(true) }
+            entry(box, "Filter lists", "Choose which open lists to use") { filterLists() }
+        }
+        addOn("Reject cookie banners", "Presses only reject or necessary-only buttons", "cookies", false)
+        addOn("Reader mode", "Clean reading view, in the menu", "reader", true)
+        addOn("Web highlighter", "Mark text on a page, in the menu", "highlighter", false)
+        addOn("Dark pages", "Darken a light page, in the menu", "dark", false)
+    }
+}
+
+private fun MainActivity.filterLists() {
+    val lists = adBlocker.availableLists()
+    val chosen = BooleanArray(lists.size) { adBlocker.isListEnabled(lists[it].id) }
+    AlertDialog.Builder(this)
+        .setTitle("Filter lists")
+        .setMultiChoiceItems(lists.map { "${it.name}\n${it.licence}" }.toTypedArray(), chosen) { _, which, on -> chosen[which] = on }
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("Save") { _, _ ->
+            lists.forEachIndexed { i, list -> adBlocker.setListEnabled(list.id, chosen[i]) }
+            toast("Saved. Update the lists to download new ones.")
+        }
+        .show()
+}
+
+fun MainActivity.libraryDir() = File(filesDir, "library").apply { mkdirs() }
+
+/** Keeps a copy of the current page that opens without internet. */
+fun MainActivity.saveOffline() {
+    if (isPrivate) return toast("Pages can't be saved from a private window")
+    val web = currentWeb()
+    val url = currentUrl()
+    if (web == null || !url.startsWith("http")) return toast("Open a web page first")
+    val title = currentTitle()
+    val file = File(libraryDir(), "${System.currentTimeMillis()}.mht")
+    web.saveWebArchive(file.absolutePath, false) { saved ->
+        if (saved == null) toast("Could not save this page")
+        else {
+            store.save("library", store.links("library").apply { add(0, Link(title, Uri.fromFile(file).toString())) })
+            toast("Saved to your library")
+        }
+    }
+}
+
+fun MainActivity.librarySheet() {
+    showSheet("Offline library") { box ->
+        val pages = store.links("library")
+        val bytes = libraryDir().listFiles()?.sumOf { it.length() } ?: 0L
+        box.add(text("${pages.size} pages · ${String.format(Locale.US, "%.1f MB", bytes / 1048576.0)}. Hold a page to delete it.", 12f, color(R.color.mute)), margin = 4)
+        if (pages.isEmpty()) box.add(text("Use \"Save offline\" in the menu to keep a page here.", 13f, color(R.color.mute)), margin = 8)
+        pages.forEach { page ->
+            val view = button(page.title) { hideSheet(); load(page.url) }
+            view.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            view.maxLines = 2
+            view.setOnLongClickListener {
+                AlertDialog.Builder(this)
+                    .setMessage("Delete the saved copy of ${page.title}?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete") { _, _ ->
+                        Uri.parse(page.url).path?.let { File(it).delete() }
+                        store.save("library", store.links("library").filter { it.url != page.url })
+                        librarySheet()
+                    }
+                    .show()
+                true
+            }
+            box.add(view, margin = 3)
+        }
+    }
+}

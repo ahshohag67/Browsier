@@ -1,14 +1,19 @@
 package app.browsier
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
 data class Link(val title: String, val url: String)
 
-/** Small on-device lists: shortcuts, bookmarks, history, open tabs, download ids. */
-class Store(context: Context) {
+/** Small on-device lists and settings. A private window reads them but never writes. */
+class Store(context: Context, private val readOnly: Boolean = false) {
     private val prefs = context.getSharedPreferences("browsier", Context.MODE_PRIVATE)
+
+    private fun edit(change: SharedPreferences.Editor.() -> Unit) {
+        if (!readOnly) prefs.edit().apply(change).apply()
+    }
 
     fun links(key: String, fallback: List<Link> = emptyList()): MutableList<Link> {
         val raw = prefs.getString(key, null) ?: return fallback.toMutableList()
@@ -24,7 +29,7 @@ class Store(context: Context) {
     fun save(key: String, links: List<Link>) {
         val array = JSONArray()
         links.forEach { array.put(JSONObject().put("t", it.title).put("u", it.url)) }
-        prefs.edit().putString(key, array.toString()).apply()
+        edit { putString(key, array.toString()) }
     }
 
     fun addHistory(link: Link) {
@@ -34,15 +39,36 @@ class Store(context: Context) {
         save("history", list.take(500))
     }
 
+    fun flag(key: String, fallback: Boolean) = prefs.getBoolean("flag_$key", fallback)
+    fun setFlag(key: String, value: Boolean) = edit { putBoolean("flag_$key", value) }
+    fun number(key: String, fallback: Int) = prefs.getInt("number_$key", fallback)
+    fun setNumber(key: String, value: Int) = edit { putInt("number_$key", value) }
+    fun string(key: String, fallback: String) = prefs.getString("string_$key", null) ?: fallback
+    fun setString(key: String, value: String) = edit { putString("string_$key", value) }
+    fun long(key: String) = prefs.getLong("long_$key", 0L)
+    fun setLong(key: String, value: Long) = edit { putLong("long_$key", value) }
+
+    /** A remembered answer for one site and one permission, or null if never asked. */
+    fun permission(origin: String, kind: String): Boolean? {
+        val key = "perm|$origin|$kind"
+        return if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+    }
+
+    fun setPermission(origin: String, kind: String, allow: Boolean) = edit { putBoolean("perm|$origin|$kind", allow) }
+
+    fun permissionKeys() = prefs.all.keys.filter { it.startsWith("perm|") }.sorted()
+    fun permissionValue(key: String) = prefs.getBoolean(key, false)
+    fun forgetPermission(key: String) = edit { remove(key) }
+
     /** Which action a customizable button runs. */
     fun button(key: String, fallback: String) = prefs.getString("button_$key", null) ?: fallback
-    fun setButton(key: String, id: String) = prefs.edit().putString("button_$key", id).apply()
+    fun setButton(key: String, id: String) = edit { putString("button_$key", id) }
 
     /** Data used on one day; only the current day is kept. */
     fun dataFor(day: String) = if (prefs.getString("data_day", null) == day) prefs.getLong("data_bytes", 0L) else 0L
-    fun setData(day: String, bytes: Long) = prefs.edit().putString("data_day", day).putLong("data_bytes", bytes).apply()
+    fun setData(day: String, bytes: Long) = edit { putString("data_day", day).putLong("data_bytes", bytes) }
 
     var currentTab: Int
         get() = prefs.getInt("tab", 0)
-        set(value) = prefs.edit().putInt("tab", value).apply()
+        set(value) = edit { putInt("tab", value) }
 }

@@ -38,10 +38,12 @@ Tick a box only after it works on a real phone.
 ## Rule for anyone (person or AI) continuing this
 Work in small steps, keep the build green, update this file after each step.
 
-## Current state (2026-12-28)
-- Branch `v1`, version 0.2. APK build passes. AH installed 0.1 and liked it; 0.2 not yet tested.
-- Goal (AH): finish the whole browser, then fix what testing finds. Build it in batches.
-- Code: `app/src/main/java/app/browsier/` (MainActivity, PullButton, Downloads, Store, Ui). No external libraries yet.
+## Current state (2026-12-28, version 0.3)
+- Branch `v1`. Gemini's four modules reviewed, fixed and wired in. Added Settings, add-on switches, private window
+  (Android 9+), offline library, translation (Google Translate), autofill (phone's password manager), site
+  permissions, data clearing, start-page pins. Not yet tested on a phone.
+- Left: task spaces (discuss name and flow with AH first), licence, release signing key.
+- Code: `app/src/main/java/app/browsier/`, modules in `features/`. No external libraries.
 
 ## Who writes what
 Gemini writes self-contained modules in `app/src/main/java/app/browsier/features/` (package `app.browsier.features`).
@@ -54,9 +56,8 @@ Claude wires them into MainActivity and owns every file outside `features/`. Tas
 | `ReaderMode.kt` | `object ReaderMode { val SCRIPT: String }` JavaScript that toggles a clean reading view |
 | `PageScripts.kt` | `object PageScripts { val HIGHLIGHTER: String; val COOKIE_REJECT: String; val DARK_PAGES: String }` |
 
-## Claude's remaining work
-Settings screen, private tabs, offline library, translation, passwords/autofill, site permissions, add-on switches,
-data clearing, start-page pins, task spaces (discuss the name and flow with AH first).
+## Remaining work
+Task spaces, then fixes from AH's phone testing.
 
 ## Not possible or later
 Chrome extensions (WebView cannot run them), VPN, YouTube downloading, server-side compression, account sync (needs a server).
