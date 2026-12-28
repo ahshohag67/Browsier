@@ -1,0 +1,112 @@
+"""Installs the APK on an emulator, taps through the main features and saves screenshots."""
+import re, subprocess, sys, time, os
+
+OUT = "smoke-out"
+os.makedirs(OUT, exist_ok=True)
+failures = []
+
+def adb(*args, check=False):
+    return subprocess.run(["adb", *args], capture_output=True, text=True, errors="replace", check=check).stdout
+
+def nodes():
+    for _ in range(3):
+        adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+        xml = adb("shell", "cat", "/sdcard/ui.xml")
+        if "<node" in xml:
+            break
+        time.sleep(1)
+    found = []
+    for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        text, desc, x1, y1, x2, y2 = m.groups()
+        found.append((text.replace("&#10;", " "), desc, (int(x1) + int(x2)) // 2, (int(y1) + int(y2)) // 2))
+    return found
+
+def find(label):
+    for text, desc, x, y in nodes():
+        if label in text or label in desc:
+            return x, y
+    return None
+
+def check(name, label):
+    ok = find(label) is not None
+    print(("PASS " if ok else "FAIL ") + name)
+    if not ok:
+        failures.append(name)
+    return ok
+
+def tap(label, wait=1.5):
+    at = find(label)
+    if not at:
+        print("FAIL cannot find " + label)
+        failures.append("tap " + label)
+        return False
+    adb("shell", "input", "tap", str(at[0]), str(at[1]))
+    time.sleep(wait)
+    return True
+
+def shot(name):
+    with open(f"{OUT}/{name}.png", "wb") as f:
+        f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
+
+def back(wait=1):
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(wait)
+
+def pull_up():
+    at = find("Pull up for tabs")
+    if at:
+        adb("shell", "input", "swipe", str(at[0]), str(at[1]), str(at[0]), str(at[1] - 700), "250")
+        time.sleep(1.5)
+
+def open_url(url, wait=10):
+    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, "-n", "app.browsier/.MainActivity")
+    time.sleep(wait)
+
+def menu(label, wait=2):
+    pull_up()
+    if not find(label):
+        size = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]
+        w, h = int(size[0]), int(size[1])
+        adb("shell", "input", "swipe", str(w // 2), str(h // 2), str(w // 2), str(h // 6), "300")
+        time.sleep(1)
+    return tap(label, wait)
+
+adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk", check=True)
+adb("shell", "pm", "grant", "app.browsier", "android.permission.POST_NOTIFICATIONS")
+adb("logcat", "-c")
+adb("shell", "am", "start", "-W", "-n", "app.browsier/.MainActivity")
+time.sleep(8)
+shot("01-home"); check("home opens", "Library")
+
+open_url("https://example.com")
+shot("02-page"); check("page loads", "Example Domain")
+
+pull_up(); shot("03-pulled"); check("menu shows", "Settings"); back()
+
+menu("Save offline", 4); menu("Library"); shot("04-library"); check("page saved offline", "Example Domain")
+tap("Example Domain", 4); shot("05-saved-page"); check("saved page opens", "Example Domain")
+
+open_url("https://en.wikipedia.org/wiki/Web_browser", 15)
+menu("Reader", 4); shot("06-reader"); check("reader mode", "min read")
+
+open_url("https://github.com/ahshohag67/Browsier/archive/refs/heads/v1.zip", 15)
+menu("Downloads"); shot("07-downloads"); tap("Finished"); shot("08-finished"); check("download finishes", "Browsier-1.zip") ; back()
+
+menu("Settings"); shot("09-settings"); check("settings open", "Search engine"); back()
+
+menu("Home"); tap("Add-ons"); shot("10-addons"); check("add-ons open", "Ad blocker")
+tap("Update filter lists now", 45); tap("Ad blocker"); tap("Ad blocker"); shot("11-lists"); back()
+
+tap("Private", 6); check("private window opens", "Private window"); open_url_done = True
+tap("Close private window", 3); check("back to normal", "Library")
+tap("Data"); shot("12-data"); check("data meter", "Data used"); back()
+
+log = adb("logcat", "-d")
+open(f"{OUT}/logcat.txt", "w").write(log)
+crashes = [l for l in log.splitlines() if "FATAL EXCEPTION" in l or "ANR in app.browsier" in l]
+if crashes:
+    start = next(i for i, l in enumerate(log.splitlines()) if "FATAL EXCEPTION" in l or "ANR in app.browsier" in l)
+    print("\n".join(log.splitlines()[start:start + 30]))
+    failures.append("crash")
+print("RESULT:", "all passed" if not failures else f"failed: {failures}")
+sys.exit(1 if failures else 0)
