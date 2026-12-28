@@ -1,0 +1,10 @@
+<resources>
+    <color name="bg">#EDF2F1</color>
+    <color name="page">#FBFDFC</color>
+    <color name="ink">#10201F</color>
+    <color name="mute">#5B6E6C</color>
+    <color name="line">#D5E0DE</color>
+    <color name="brand">#0E7C74</color>
+    <color name="cap">#10201F</color>
+    <color name="capink">#EEF6F4</color>
+</resources>
