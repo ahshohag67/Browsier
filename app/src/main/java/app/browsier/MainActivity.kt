@@ -338,7 +338,7 @@ class MainActivity : Activity(), PullButton.Listener {
         destroy(tab)
         tabs.removeAt(index)
         if (tabs.isEmpty()) tabs += Tab()
-        index = (index - 1).coerceAtLeast(0L)
+        index = (index - 1).coerceAtLeast(0)
         show()
         pageHost.alpha = 0.2f
         pageHost.scaleX = 0.9f
