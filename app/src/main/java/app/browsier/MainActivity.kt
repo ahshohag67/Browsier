@@ -669,12 +669,22 @@ open class MainActivity : Activity(), PullButton.Listener {
         val saved = isSaved(url)
         web.settings.allowFileAccess = saved
         web.settings.javaScriptEnabled = !saved && store.flag("js", true)
+        val images = store.flag("images", true)
+        web.settings.loadsImagesAutomatically = images
+        web.settings.blockNetworkImage = !images
         web.settings.textZoom = store.number("zoom", 100)
         cookies().setAcceptThirdPartyCookies(web, entrance.kind != Entrance.IDENTITY && !store.flag("block3p", true))
     }
 
     internal fun applySettings() {
         tabs.forEach { t -> t.web?.let { prepare(it, t.url) } }
+    }
+
+    /** Reloads open web pages so a change such as Load images takes effect. */
+    internal fun reloadPages() {
+        tabs.forEach { t ->
+            if (t.url.isNotEmpty() && !isSaved(t.url)) t.web?.reload()
+        }
     }
 
     private fun show() {

@@ -77,6 +77,11 @@ fun MainActivity.settingsSheet() {
             pick("Search engine", names, names.indexOf(search)) { store.setString("search", names[it]); redraw() }
         }
         flag(browsing, "Keep tabs", "Reopen your tabs next time", "restore", true)
+        switch(browsing, "Load images", "Show pictures on web pages", store.flag("images", true)) {
+            store.setFlag("images", it)
+            redraw()
+            reloadPages()
+        }
         flag(browsing, "Block pop-ups", "Block windows that try to open without a tap", "popups", true)
         flag(browsing, "JavaScript", "Turning it off breaks many sites", "js", true)
         val language = store.string("language", "")
