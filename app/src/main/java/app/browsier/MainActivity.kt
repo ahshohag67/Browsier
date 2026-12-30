@@ -608,6 +608,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         tools += Item(R.drawable.ic_speak, "Read aloud") { toggleReadAloud() }
         tools += Item(R.drawable.ic_mic, "Voice search") { voiceSearch() }
         if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_note, "Quick notes") { notesSheet() }
+        if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_time, "Time Machine") { timeMachineSheet() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
@@ -1191,6 +1192,36 @@ open class MainActivity : Activity(), PullButton.Listener {
         toast("Tab ${index + 1} of ${tabs.size}")
     }
 
+    /** Tabs with a real page, for saving a tab set. */
+    internal fun tabsToSave(): List<Link> =
+        tabs.filter { it.url.isNotEmpty() }.map { Link(it.title.ifEmpty { it.url }, it.url) }
+
+    /** Removes a recently closed entry, then opens it in the blank tab or a new one. */
+    internal fun reopenClosedTab(link: Link) {
+        val list = store.links("closed_tabs").filter { it.url != link.url }
+        store.save("closed_tabs", list)
+        hideSheet()
+        if (tab.url.isEmpty() && tab.web == null) {
+            load(link.url)
+        } else {
+            tabs += Tab(link.title, link.url, desktopDefault())
+            index = tabs.lastIndex
+            show()
+        }
+    }
+
+    /** Replaces all open tabs with a saved tab set. */
+    internal fun restoreTabSet(links: List<Link>) {
+        closeTabs()
+        links.forEach { tabs += Tab(it.title, it.url, desktopDefault()) }
+        if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
+        index = 0
+        store.save("tabs", tabs.map { Link(it.title, it.url) })
+        store.currentTab = 0
+        hideSheet()
+        show()
+    }
+
     private fun newTab() {
         tabs += Tab(desktop = desktopDefault())
         index = tabs.lastIndex
@@ -1204,6 +1235,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     }
 
     private fun closeTab() {
+        rememberClosed(tab.title, tab.url)
         destroy(tab)
         tabs.removeAt(index)
         if (tabs.isEmpty()) tabs += Tab()
