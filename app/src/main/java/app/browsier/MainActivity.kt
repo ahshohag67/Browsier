@@ -60,9 +60,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class Tab(var title: String = "", var url: String = "") {
+class Tab(var title: String = "", var url: String = "", var desktop: Boolean = false) {
     var web: WebView? = null
-    var desktop = false
+    var desktopChosen = false
     var loading = false
 }
 
@@ -157,8 +157,8 @@ open class MainActivity : Activity(), PullButton.Listener {
         permissions = SitePermissions(this, store)
         startBytes = traffic()
         lastBytes = startBytes
-        if (!isPrivate && (restoreTabs || store.flag("restore", true))) store.links("tabs").forEach { tabs += Tab(it.title, it.url) }
-        if (tabs.isEmpty()) tabs += Tab()
+        if (!isPrivate && (restoreTabs || store.flag("restore", true))) store.links("tabs").forEach { tabs += Tab(it.title, it.url, desktopDefault()) }
+        if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
         index = store.currentTab.coerceIn(0, tabs.lastIndex)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         buildLayout()
@@ -866,6 +866,31 @@ open class MainActivity : Activity(), PullButton.Listener {
         return "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$version.0.0.0 Mobile Safari/537.36"
     }
 
+    private fun desktopDefault() = store.flag("desktop_default", false)
+
+    private fun desktopUserAgent(mobile: String) =
+        mobile.replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)").replace("Mobile ", "")
+
+    private fun applyUserAgent(web: WebView, t: Tab) {
+        val mobile = userAgent()
+        web.settings.userAgentString = if (t.desktop) desktopUserAgent(mobile) else mobile
+    }
+
+    /** Applies the entrance default to tabs the user has not switched by hand. */
+    internal fun applyDesktopDefault() {
+        val desktop = desktopDefault()
+        tabs.forEach { t ->
+            if (!t.desktopChosen && t.desktop != desktop) {
+                t.desktop = desktop
+                t.web?.let { web ->
+                    applyUserAgent(web, t)
+                    if (t.url.isNotEmpty() && !isSaved(t.url)) web.reload()
+                }
+            }
+        }
+        updateBar()
+    }
+
     private fun secureWindow() {
         if (isPrivate) return
         if (entrance.temporary || entrance.locked) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -907,8 +932,8 @@ open class MainActivity : Activity(), PullButton.Listener {
         store = Store(this, isPrivate, entrance.prefsName)
         permissions = SitePermissions(this, store)
         upgraded = ""
-        store.links("tabs").forEach { tabs += Tab(it.title, it.url) }
-        if (tabs.isEmpty()) tabs += Tab()
+        store.links("tabs").forEach { tabs += Tab(it.title, it.url, desktopDefault()) }
+        if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
         index = store.currentTab.coerceIn(0, tabs.lastIndex)
         secureWindow()
         accent()
@@ -1069,7 +1094,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     }
 
     private fun newTab() {
-        tabs += Tab()
+        tabs += Tab(desktop = desktopDefault())
         index = tabs.lastIndex
         show()
         pageHost.translationY = pageHost.height.toFloat()
@@ -1133,7 +1158,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     private fun createWeb(t: Tab): WebView {
         val web = WebView(this)
         entrance.profile?.let { WebViewCompat.setProfile(web, it) }
-        if (entrance.kind == Entrance.IDENTITY) web.settings.userAgentString = userAgent()
+        applyUserAgent(web, t)
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -1203,7 +1228,7 @@ open class MainActivity : Activity(), PullButton.Listener {
                     toast("Pop-up blocked")
                     return false
                 }
-                val popup = Tab()
+                val popup = Tab(desktop = desktopDefault())
                 val popupWeb = createWeb(popup)
                 prepare(popupWeb, "")
                 tabs += popup
@@ -1650,11 +1675,9 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     private fun toggleDesktop() {
         val web = tab.web ?: return toast("Open a page first")
+        tab.desktopChosen = true
         tab.desktop = !tab.desktop
-        val mobile = userAgent()
-        web.settings.userAgentString =
-            if (tab.desktop) mobile.replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)").replace("Mobile ", "")
-            else mobile
+        applyUserAgent(web, tab)
         web.reload()
     }
 

@@ -77,6 +77,11 @@ fun MainActivity.settingsSheet() {
             pick("Search engine", names, names.indexOf(search)) { store.setString("search", names[it]); redraw() }
         }
         flag(browsing, "Keep tabs", "Reopen your tabs next time", "restore", true)
+        switch(browsing, "Desktop site by default", "Open new tabs in desktop layout", store.flag("desktop_default", false)) {
+            store.setFlag("desktop_default", it)
+            applyDesktopDefault()
+            redraw()
+        }
         switch(browsing, "Load images", "Show pictures on web pages", store.flag("images", true)) {
             store.setFlag("images", it)
             redraw()
