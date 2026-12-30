@@ -83,6 +83,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     internal lateinit var adBlocker: AdBlocker
     private lateinit var permissions: SitePermissions
     private var downloadsOpen = false
+    private var readAloud: ReadAloud? = null
     private var upgraded = ""
     private var pullLabel: android.widget.TextView? = null
     /** True while a system screen (print, file picker, speech, share, backup) temporarily covers Browsier. */
@@ -604,6 +605,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         val tools = mutableListOf<Item>()
         tools += Item(R.drawable.ic_pdf, "Save as PDF") { saveAsPdf() }
         tools += Item(R.drawable.ic_shot, "Screenshot") { takeScreenshot() }
+        tools += Item(R.drawable.ic_speak, "Read aloud") { toggleReadAloud() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
@@ -699,6 +701,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     }
 
     private fun show() {
+        stopReadAloud()
         tabs.forEach { it.web?.visibility = View.GONE }
         if (tab.url.isEmpty() && tab.web == null) {
             drawHome()
@@ -855,6 +858,20 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     internal fun currentEntrance() = entrance
 
+    internal fun toggleReadAloud() {
+        val reader = readAloud ?: ReadAloud(this).also { readAloud = it }
+        reader.toggle()
+    }
+
+    internal fun stopReadAloud() {
+        readAloud?.stop()
+    }
+
+    private fun shutdownReadAloud() {
+        readAloud?.shutdown()
+        readAloud = null
+    }
+
     internal fun cookies(): CookieManager =
         entrance.profile?.let { ProfileStore.getInstance().getOrCreateProfile(it).cookieManager } ?: CookieManager.getInstance()
 
@@ -946,6 +963,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     }
 
     private fun loadEntrance() {
+        stopReadAloud()
         store = Store(this, isPrivate, entrance.prefsName)
         permissions = SitePermissions(this, store)
         upgraded = ""
@@ -1054,6 +1072,7 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     /** Covers the current entrance until its PIN is typed; the only other way out is Main. */
     private fun lock() {
+        stopReadAloud()
         hideSheet()
         hideSite()
         settle(false)
@@ -1149,6 +1168,7 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     override fun onStop() {
         super.onStop()
+        stopReadAloud()
         if (!isChangingConfigurations && !pendingTabs && !isPrivate) {
             if (expectingExternal) {
                 expectingExternal = false
@@ -1214,6 +1234,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     internal fun load(input: String) {
         val value = input.trim()
         if (value.isEmpty()) return
+        stopReadAloud()
         var url = when {
             isSaved(value) -> value
             value.startsWith("http://") || value.startsWith("https://") -> value
@@ -1274,6 +1295,7 @@ open class MainActivity : Activity(), PullButton.Listener {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (t === tabs.getOrNull(index)) stopReadAloud()
                 t.url = url
                 t.loading = true
                 prepare(view, url)
@@ -1841,6 +1863,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     }
 
     override fun onDestroy() {
+        shutdownReadAloud()
         downloads.listener = null
         tabs.forEach { destroy(it) }
         super.onDestroy()
