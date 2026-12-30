@@ -27,6 +27,10 @@ def find(label):
             return x, y
     return None
 
+def state(tag):
+    top = [l.strip() for l in adb("shell", "dumpsys", "activity", "activities").splitlines() if "ResumedActivity" in l]
+    print("STATE", tag, top[:1])
+
 def check(name, label):
     ok = find(label) is not None
     print(("PASS " if ok else "FAIL ") + name)
@@ -66,8 +70,9 @@ def pull_up():
         time.sleep(1.5)
 
 def open_url(url, wait=10):
-    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, "-n", "app.browsier/.MainActivity")
+    print(adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, "-n", "app.browsier/.MainActivity"))
     time.sleep(wait)
+    state("opened " + url)
 
 def menu(label, wait=2):
     pull_up()
@@ -93,7 +98,7 @@ def hold_middle():
 
 tap("Pull up for tabs", 2); shot("01b-search"); check("tap opens search", "Close search")
 tap("Close search"); back() if find("Close search") else None
-hold_middle(); shot("01c-site-menu"); check("hold opens site menu", "Add shortcut"); back()
+hold_middle(); shot("01c-site-menu"); check("hold opens site menu", "Add shortcut"); back(); state("after back"); check("back closes site menu", "Library")
 
 open_url("https://example.com")
 nodes(); time.sleep(4)  # the first dump switches on the WebView's accessibility tree
@@ -126,6 +131,9 @@ if crashes:
     start = next(i for i, l in enumerate(log.splitlines()) if "FATAL EXCEPTION" in l or "ANR in app.browsier" in l)
     print("\n".join(log.splitlines()[start:start + 30]))
     failures.append("crash")
+if failures:
+    keep = re.compile(r"app\.browsier|AndroidRuntime|chromium|Force|has died")
+    print("\n".join([l for l in log.splitlines() if keep.search(l)][-150:]))
 publish()
 print("RESULT:", "all passed" if not failures else f"failed: {failures}")
 sys.exit(1 if failures else 0)
