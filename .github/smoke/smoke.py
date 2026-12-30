@@ -96,6 +96,7 @@ adb("logcat", "-G", "16M")
 adb("logcat", "-c")
 adb("shell", "am", "start", "-W", "-n", "app.browsier/.MainActivity")
 time.sleep(8)
+print("NOTE webview:", [l.strip() for l in adb("shell", "dumpsys", "webviewupdate").splitlines() if "Current WebView" in l])
 shot("01-home"); check("home opens", "Library")
 
 def hold_middle():
@@ -141,7 +142,7 @@ def button(label, wait=2):
         time.sleep(1)
     return tap(label, wait)
 
-tap("Private", 6)
+menu("Private", 6)
 if find("Private window"):
     print("NOTE this WebView has no profiles: entrances are not tested")
     tap("Close private window", 3)
