@@ -84,6 +84,8 @@ open class MainActivity : Activity(), PullButton.Listener {
     private var downloadsOpen = false
     private var upgraded = ""
     private var pullLabel: android.widget.TextView? = null
+    /** True while a system screen (print, file picker, speech, share, backup) temporarily covers Browsier. */
+    internal var expectingExternal = false
 
     private lateinit var pageHost: FrameLayout
     private lateinit var home: ScrollView
@@ -144,6 +146,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         super.onCreate(savedInstanceState)
         val restoreTabs = pendingTabs || savedInstanceState != null
         pendingTabs = false
+        val coldStart = !isPrivate && !started
         entrances = Entrances(applicationContext)
         if (!isPrivate) {
             if (!started) entrances.startUp()
@@ -152,6 +155,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         }
         meter = Store(this, isPrivate)
         store = Store(this, isPrivate, entrance.prefsName)
+        if (coldStart) clearExitAtStartup()
         downloads = Downloads(this, isPrivate)
         adBlocker = AdBlocker(applicationContext)
         permissions = SitePermissions(this, store)
@@ -908,14 +912,21 @@ open class MainActivity : Activity(), PullButton.Listener {
     /** Saves this entrance's tabs, then loads the other one. A temporary one is erased on the way out. */
     private fun switchEntrance(target: Entrance) {
         val old = entrance
+        val clearOld = !isPrivate && !old.temporary && store.flag("clear_exit", false)
         hideSheet()
         hideSearch()
         hideSite()
         settle(false)
-        store.save("tabs", tabs.map { Link(it.title, it.url) })
-        store.currentTab = index
+        if (clearOld) {
+            store.save("tabs", emptyList())
+            store.currentTab = 0
+        } else {
+            store.save("tabs", tabs.map { Link(it.title, it.url) })
+            store.currentTab = index
+        }
         cookies().flush()
         closeTabs()
+        if (clearOld) clearExitData(store, old)
         entrance = target
         entrances.currentId = target.id
         if (old.temporary && old.id != target.id) entrances.remove(old)
@@ -1078,8 +1089,57 @@ open class MainActivity : Activity(), PullButton.Listener {
         }
     }
 
+    /** Clears data for entrances that asked to be cleaned when the browser closes. */
+    private fun clearExitAtStartup() {
+        entrances.list.forEach { e ->
+            if (e.temporary) return@forEach
+            val saved = Store(applicationContext, false, e.prefsName)
+            if (saved.flag("clear_exit", false)) clearExitData(saved, e)
+        }
+    }
+
+    /** Only browsing data: bookmarks, notes, tab sets, settings and offline files stay. */
+    private fun clearExitData(s: Store, e: Entrance) {
+        s.save("history", emptyList())
+        s.save("closed_tabs", emptyList())
+        s.save("tabs", emptyList())
+        s.currentTab = 0
+        val profileName = e.profile
+        if (profileName == null) {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+            WebView(this).apply { clearCache(true); destroy() }
+        } else if (Entrances.supported()) {
+            val data = ProfileStore.getInstance().getOrCreateProfile(profileName)
+            data.cookieManager.removeAllCookies(null)
+            data.cookieManager.flush()
+            data.webStorage.deleteAllData()
+            WebView(this).apply { WebViewCompat.setProfile(this, profileName); clearCache(true); destroy() }
+        }
+    }
+
+    private fun clearExitNow() {
+        hideSheet()
+        hideSearch()
+        hideSite()
+        settle(false)
+        clearExitData(store, entrance)
+        closeTabs()
+        tabs += Tab(desktop = desktopDefault())
+        index = 0
+        show()
+    }
+
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations && !isPrivate) {
+            if (expectingExternal) {
+                expectingExternal = false
+            } else if (!entrance.temporary && store.flag("clear_exit", false)) {
+                clearExitNow()
+            }
+        }
         if (!isChangingConfigurations && entrance.locked) lock()
     }
 
@@ -1259,9 +1319,11 @@ open class MainActivity : Activity(), PullButton.Listener {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
                 return try {
+                    expectingExternal = true
                     startActivityForResult(params.createIntent(), FILE_REQUEST)
                     true
                 } catch (e: ActivityNotFoundException) {
+                    expectingExternal = false
                     fileCallback = null
                     false
                 }
@@ -1707,7 +1769,9 @@ open class MainActivity : Activity(), PullButton.Listener {
     private fun share() {
         if (tab.url.isEmpty()) return toast("Open a page first")
         val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url)
-        startActivity(Intent.createChooser(intent, "Share page"))
+        expectingExternal = true
+        runCatching { startActivity(Intent.createChooser(intent, "Share page")) }
+            .onFailure { expectingExternal = false; toast("No app can share this page") }
     }
 
     private fun toggleDesktop() {
@@ -1739,6 +1803,7 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     override fun onResume() {
         super.onResume()
+        expectingExternal = false
         ticker.post(tick)
     }
 

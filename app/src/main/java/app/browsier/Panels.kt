@@ -121,12 +121,18 @@ fun MainActivity.settingsSheet() {
         val privacy = category("Privacy and security")
         flag(privacy, "HTTPS only", "Always use the encrypted version of a site", "https", false)
         flag(privacy, "Block third-party cookies", "Stops most cross-site tracking", "block3p", true)
+        if (!currentEntrance().temporary) {
+            switch(privacy, "Clear data on exit", "Close tabs and erase history, cookies and cache when you leave", store.flag("clear_exit", false)) {
+                store.setFlag("clear_exit", it); redraw()
+            }
+        }
         entry(privacy, "Clear browsing data", "History, cookies, cache and more") { clearData() }
         entry(privacy, "Site permissions", "Camera, microphone, location") { permissionSheet() }
         entry(privacy, "Passwords and autofill", "Browsier uses your phone's password manager") {
+            expectingExternal = true
             runCatching {
                 startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:$packageName")))
-            }.onFailure { toast("Open your phone settings and search for Autofill") }
+            }.onFailure { expectingExternal = false; toast("Open your phone settings and search for Autofill") }
         }
 
         val downloadsGroup = category("Downloads")
@@ -154,15 +160,18 @@ fun MainActivity.settingsSheet() {
 }
 
 private fun MainActivity.makeDefault() {
+    expectingExternal = true
     runCatching {
         if (Build.VERSION.SDK_INT >= 29) {
             val roles = getSystemService(RoleManager::class.java)
-            if (roles.isRoleHeld(RoleManager.ROLE_BROWSER)) toast("Browsier is already your default browser")
-            else startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER), 92)
+            if (roles.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+                expectingExternal = false
+                toast("Browsier is already your default browser")
+            } else startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER), 92)
         } else {
             startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         }
-    }.onFailure { toast("Choose Browsier in your phone's default apps settings") }
+    }.onFailure { expectingExternal = false; toast("Choose Browsier in your phone's default apps settings") }
 }
 
 fun MainActivity.permissionSheet() {
