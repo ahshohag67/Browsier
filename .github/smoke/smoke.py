@@ -109,6 +109,10 @@ tap("Close search"); back() if find("Close search") else None
 hold_middle(); shot("01c-site-menu"); check("hold opens site menu", "Add shortcut"); back(); state("after back"); check("back closes site menu", "Library")
 
 open_url("https://example.com")
+if not adb("shell", "pidof", "app.browsier").strip():
+    # The emulator's Play services can crash, and Android then kills every app using its fonts.
+    print("NOTE app was killed, opening again:", "FontsProvider" in adb("logcat", "-d"))
+    open_url("https://example.com")
 nodes(); time.sleep(4)  # the first dump switches on the WebView's accessibility tree
 shot("02-page"); check("page loads", "Example Domain")
 
@@ -134,10 +138,12 @@ tap("Data"); shot("12-data"); check("data meter", "Data used"); back()
 
 log = adb("logcat", "-d")
 open(f"{OUT}/logcat.txt", "w").write(log)
-crashes = [l for l in log.splitlines() if "FATAL EXCEPTION" in l or "ANR in app.browsier" in l]
+lines = log.splitlines()
+# Only our own process counts; the test tool (uiautomator) can crash by itself.
+crashes = [i for i, l in enumerate(lines) if "ANR in app.browsier" in l
+           or ("FATAL EXCEPTION" in l and any("Process: app.browsier" in n for n in lines[i + 1:i + 4]))]
 if crashes:
-    start = next(i for i, l in enumerate(log.splitlines()) if "FATAL EXCEPTION" in l or "ANR in app.browsier" in l)
-    print("\n".join(log.splitlines()[start:start + 30]))
+    print("\n".join(lines[crashes[0]:crashes[0] + 30]))
     failures.append("crash")
 if failures:
     keep = re.compile(r"app\.browsier|AndroidRuntime|chromium|Force|has died")
