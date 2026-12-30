@@ -603,6 +603,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         if (!isPrivate) browser += Item(R.drawable.ic_win, "Entrances") { entranceSheet() }
         val tools = mutableListOf<Item>()
         tools += Item(R.drawable.ic_pdf, "Save as PDF") { saveAsPdf() }
+        tools += Item(R.drawable.ic_shot, "Screenshot") { takeScreenshot() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
@@ -1365,6 +1366,9 @@ open class MainActivity : Activity(), PullButton.Listener {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         this.permissions.result(requestCode, grantResults)
+        if (requestCode == SCREENSHOT_PERMISSION_REQUEST) {
+            screenshotPermissionResult(grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        }
     }
 
     private fun exitFullScreen() {
