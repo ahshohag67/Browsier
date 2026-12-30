@@ -601,11 +601,15 @@ open class MainActivity : Activity(), PullButton.Listener {
         browser += Item(R.drawable.ic_data, "Data") { dataSheet() }
         if (!isPrivate) browser += Item(R.drawable.ic_gear, "Settings") { settingsSheet() }
         if (!isPrivate) browser += Item(R.drawable.ic_win, "Entrances") { entranceSheet() }
+        val tools = mutableListOf<Item>()
+        tools += Item(R.drawable.ic_pdf, "Save as PDF") { saveAsPdf() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
         list.setPadding(dp(4), dp(4), dp(4), dp(4))
-        listOf("This page" to page, "Saved" to saved, "Browser" to browser).forEach { (title, items) ->
+        val groups = mutableListOf("This page" to page, "Saved" to saved, "Browser" to browser)
+        if (tools.isNotEmpty()) groups += "Tools" to tools
+        groups.forEach { (title, items) ->
             val group = card(title)
             val grid = GridLayout(this)
             grid.columnCount = 4
