@@ -83,6 +83,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     internal lateinit var adBlocker: AdBlocker
     private lateinit var permissions: SitePermissions
     private var downloadsOpen = false
+    internal var focusWasActive = false
     private var readAloud: ReadAloud? = null
     private var upgraded = ""
     private var pullLabel: android.widget.TextView? = null
@@ -114,6 +115,9 @@ open class MainActivity : Activity(), PullButton.Listener {
         override fun run() {
             countData()
             updateBar()
+            val focus = focusActive()
+            if (focusWasActive && !focus) toast("Focus mode ended")
+            focusWasActive = focus
             ticker.postDelayed(this, 2000)
         }
     }
@@ -166,6 +170,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         if (!isPrivate && (restoreTabs || store.flag("restore", true))) store.links("tabs").forEach { tabs += Tab(it.title, it.url, desktopDefault()) }
         if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
         index = store.currentTab.coerceIn(0, tabs.lastIndex)
+        dropBlockedTabs()
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         buildLayout()
         secureWindow()
@@ -609,6 +614,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         tools += Item(R.drawable.ic_mic, "Voice search") { voiceSearch() }
         if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_note, "Quick notes") { notesSheet() }
         if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_time, "Time Machine") { timeMachineSheet() }
+        if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_focus, "Focus mode") { focusSheet() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
@@ -703,7 +709,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         }
     }
 
-    private fun show() {
+    internal fun show() {
         stopReadAloud()
         tabs.forEach { it.web?.visibility = View.GONE }
         if (tab.url.isEmpty() && tab.web == null) {
@@ -973,6 +979,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         store.links("tabs").forEach { tabs += Tab(it.title, it.url, desktopDefault()) }
         if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
         index = store.currentTab.coerceIn(0, tabs.lastIndex)
+        dropBlockedTabs()
         secureWindow()
         accent()
         show()
@@ -1216,10 +1223,28 @@ open class MainActivity : Activity(), PullButton.Listener {
         links.forEach { tabs += Tab(it.title, it.url, desktopDefault()) }
         if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
         index = 0
+        dropBlockedTabs()
         store.save("tabs", tabs.map { Link(it.title, it.url) })
         store.currentTab = 0
         hideSheet()
         show()
+    }
+
+    /** Removes open tabs whose address is blocked by an active Focus mode. */
+    internal fun dropBlockedTabs() {
+        if (!focusActive()) return
+        val blocked = tabs.filter { it.url.isNotEmpty() && focusBlockedUrl(it.url) }
+        if (blocked.isEmpty()) return
+        val current = tab
+        val kept = tabs.filter { it !in blocked }
+        blocked.forEach { destroy(it) }
+        tabs.clear()
+        tabs.addAll(kept)
+        if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
+        val at = tabs.indexOf(current)
+        index = if (at >= 0) at else 0
+        store.save("tabs", tabs.map { Link(it.title, it.url) })
+        store.currentTab = index
     }
 
     private fun newTab() {
@@ -1268,7 +1293,6 @@ open class MainActivity : Activity(), PullButton.Listener {
     internal fun load(input: String) {
         val value = input.trim()
         if (value.isEmpty()) return
-        stopReadAloud()
         var url = when {
             isSaved(value) -> value
             value.startsWith("http://") || value.startsWith("https://") -> value
@@ -1276,6 +1300,8 @@ open class MainActivity : Activity(), PullButton.Listener {
             else -> (SEARCH_ENGINES[store.string("search", "DuckDuckGo")] ?: SEARCH_ENGINES.getValue("DuckDuckGo")) + Uri.encode(value)
         }
         if (store.flag("https", false) && url.startsWith("http://")) url = "https://" + url.removePrefix("http://")
+        if (focusBlockedUrl(url)) return toast("Blocked by Focus mode")
+        stopReadAloud()
         tab.url = url
         tab.title = value
         val web = tab.web
@@ -1308,6 +1334,10 @@ open class MainActivity : Activity(), PullButton.Listener {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
+                if ((uri.scheme == "http" || uri.scheme == "https") && focusBlockedUrl(uri.toString())) {
+                    toast("Blocked by Focus mode")
+                    return true
+                }
                 if (uri.scheme == "http" && request.isForMainFrame && store.flag("https", false)) {
                     val secure = "https://" + uri.toString().substringAfter("://")
                     // A site that sends HTTPS back to HTTP would loop forever.
@@ -1330,6 +1360,25 @@ open class MainActivity : Activity(), PullButton.Listener {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if (t === tabs.getOrNull(index)) stopReadAloud()
+                if (url == "about:blank") {
+                    t.url = ""
+                    t.title = ""
+                    t.loading = false
+                    if (t === tabs.getOrNull(index)) updateBar()
+                    return
+                }
+                if (focusBlockedUrl(url)) {
+                    view.stopLoading()
+                    t.url = ""
+                    t.title = ""
+                    t.loading = false
+                    view.loadUrl("about:blank")
+                    if (t === tabs.getOrNull(index)) {
+                        toast("Blocked by Focus mode")
+                        view.post { if (t === tabs.getOrNull(index) && t.url.isEmpty()) goHome() }
+                    }
+                    return
+                }
                 t.url = url
                 t.loading = true
                 prepare(view, url)
@@ -1337,11 +1386,21 @@ open class MainActivity : Activity(), PullButton.Listener {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (url == "about:blank") {
+                    t.loading = false
+                    return
+                }
+                if (focusBlockedUrl(url)) {
+                    t.loading = false
+                    return
+                }
                 t.url = url
                 t.loading = false
                 if (!isSaved(url)) {
                     t.title = view.title ?: url
-                    if (!entrance.temporary) store.addHistory(Link(t.title, url))
+                    if (!entrance.temporary && (url.startsWith("http://") || url.startsWith("https://"))) {
+                        store.addHistory(Link(t.title, url))
+                    }
                     if (store.flag("cookies", false)) view.evaluateJavascript(PageScripts.COOKIE_REJECT, null)
                 }
                 if (t === tabs.getOrNull(index)) updateBar()
@@ -1524,6 +1583,8 @@ open class MainActivity : Activity(), PullButton.Listener {
         home.removeAllViews()
         home.addView(box)
     }
+
+    internal fun isSheetShowing(title: String) = sheetTitle == title && sheet.visibility == View.VISIBLE
 
     internal fun showSheet(title: String, fill: (LinearLayout) -> Unit) {
         downloadsOpen = false
@@ -1899,6 +1960,7 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     override fun onDestroy() {
         shutdownReadAloud()
+        stopFocusTicker()
         downloads.listener = null
         tabs.forEach { destroy(it) }
         super.onDestroy()
