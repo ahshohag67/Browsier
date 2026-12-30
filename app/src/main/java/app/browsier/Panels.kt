@@ -62,52 +62,61 @@ private fun MainActivity.pick(title: String, names: List<String>, current: Int, 
 fun MainActivity.settingsSheet() {
     showSheet("Settings") { box ->
         fun redraw() { applySettings(); settingsSheet() }
-        fun flag(title: String, detail: String, key: String, fallback: Boolean) =
-            switch(box, title, detail, store.flag(key, fallback)) { store.setFlag(key, it); redraw() }
+        fun flag(group: LinearLayout, title: String, detail: String, key: String, fallback: Boolean) =
+            switch(group, title, detail, store.flag(key, fallback)) { store.setFlag(key, it); redraw() }
+        fun category(title: String): LinearLayout {
+            val group = card(title)
+            box.add(group, margin = 3)
+            return group
+        }
 
+        val browsing = category("Browsing")
         val search = store.string("search", "DuckDuckGo")
-        entry(box, "Search engine", search) {
+        entry(browsing, "Search engine", search) {
             val names = SEARCH_ENGINES.keys.toList()
             pick("Search engine", names, names.indexOf(search)) { store.setString("search", names[it]); redraw() }
         }
-        flag("Keep tabs", "Reopen your tabs next time", "restore", true)
-        flag("HTTPS only", "Always use the encrypted version of a site", "https", false)
-        flag("JavaScript", "Turning it off breaks many sites", "js", true)
-        flag("Block third-party cookies", "Stops most cross-site tracking", "block3p", true)
-
-        val zoom = store.number("zoom", 100)
-        entry(box, "Text size", "$zoom%") {
-            val sizes = listOf(80, 90, 100, 115, 130, 150, 175)
-            pick("Text size", sizes.map { "$it%" }, sizes.indexOf(zoom)) { store.setNumber("zoom", sizes[it]); redraw() }
-        }
+        flag(browsing, "Keep tabs", "Reopen your tabs next time", "restore", true)
+        flag(browsing, "JavaScript", "Turning it off breaks many sites", "js", true)
         val language = store.string("language", "")
-        entry(box, "Translate to", LANGUAGES[language] ?: language) {
+        entry(browsing, "Translate to", LANGUAGES[language] ?: language) {
             val codes = LANGUAGES.keys.toList()
             pick("Translate to", LANGUAGES.values.toList(), codes.indexOf(language)) { store.setString("language", codes[it]); redraw() }
         }
 
-        box.add(text("Downloads", 13f, color(R.color.mute), true), margin = 6)
-        switch(box, "Wi-Fi only", "Pause downloads on mobile data", downloads.wifiOnly) { downloads.wifiOnly = it; redraw() }
-        val limits = listOf(0L, 102_400L, 512_000L, 1_048_576L, 5_242_880L)
-        val limitNames = listOf("No limit", "100 KB/s", "500 KB/s", "1 MB/s", "5 MB/s")
-        entry(box, "Speed limit", limitNames.getOrElse(limits.indexOf(downloads.speedLimit)) { "Custom" }) {
-            pick("Speed limit", limitNames, limits.indexOf(downloads.speedLimit)) { downloads.speedLimit = limits[it]; redraw() }
-        }
-        entry(box, "Connections per file", "${downloads.parts}") {
-            val counts = listOf(1, 2, 4, 6, 8)
-            pick("Connections per file", counts.map { "$it" }, counts.indexOf(downloads.parts)) { downloads.parts = counts[it]; redraw() }
+        val appearance = category("Appearance")
+        val zoom = store.number("zoom", 100)
+        entry(appearance, "Text size", "$zoom%") {
+            val sizes = listOf(80, 90, 100, 115, 130, 150, 175)
+            pick("Text size", sizes.map { "$it%" }, sizes.indexOf(zoom)) { store.setNumber("zoom", sizes[it]); redraw() }
         }
 
-        box.add(text("Privacy", 13f, color(R.color.mute), true), margin = 6)
-        entry(box, "Clear browsing data", "History, cookies, cache and more") { clearData() }
-        entry(box, "Site permissions", "Camera, microphone, location") { permissionSheet() }
-        entry(box, "Passwords and autofill", "Browsier uses your phone's password manager") {
+        val privacy = category("Privacy and security")
+        flag(privacy, "HTTPS only", "Always use the encrypted version of a site", "https", false)
+        flag(privacy, "Block third-party cookies", "Stops most cross-site tracking", "block3p", true)
+        entry(privacy, "Clear browsing data", "History, cookies, cache and more") { clearData() }
+        entry(privacy, "Site permissions", "Camera, microphone, location") { permissionSheet() }
+        entry(privacy, "Passwords and autofill", "Browsier uses your phone's password manager") {
             runCatching {
                 startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:$packageName")))
             }.onFailure { toast("Open your phone settings and search for Autofill") }
         }
-        entry(box, "Default browser", "Open links from other apps in Browsier") { makeDefault() }
-        entry(box, "About", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}") {
+
+        val downloadsGroup = category("Downloads")
+        switch(downloadsGroup, "Wi-Fi only", "Pause downloads on mobile data", downloads.wifiOnly) { downloads.wifiOnly = it; redraw() }
+        val limits = listOf(0L, 102_400L, 512_000L, 1_048_576L, 5_242_880L)
+        val limitNames = listOf("No limit", "100 KB/s", "500 KB/s", "1 MB/s", "5 MB/s")
+        entry(downloadsGroup, "Speed limit", limitNames.getOrElse(limits.indexOf(downloads.speedLimit)) { "Custom" }) {
+            pick("Speed limit", limitNames, limits.indexOf(downloads.speedLimit)) { downloads.speedLimit = limits[it]; redraw() }
+        }
+        entry(downloadsGroup, "Connections per file", "${downloads.parts}") {
+            val counts = listOf(1, 2, 4, 6, 8)
+            pick("Connections per file", counts.map { "$it" }, counts.indexOf(downloads.parts)) { downloads.parts = counts[it]; redraw() }
+        }
+
+        val general = category("General")
+        entry(general, "Default browser", "Open links from other apps in Browsier") { makeDefault() }
+        entry(general, "About", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}") {
             AlertDialog.Builder(this)
                 .setTitle("Browsier")
                 .setMessage("Free and open-source.\ngithub.com/ahshohag67/Browsier\n\nTranslation opens the page through Google Translate.")
