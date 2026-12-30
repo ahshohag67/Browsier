@@ -615,6 +615,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_note, "Quick notes") { notesSheet() }
         if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_time, "Time Machine") { timeMachineSheet() }
         if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_focus, "Focus mode") { focusSheet() }
+        tools += Item(R.drawable.ic_pinhome, "Add to Home") { addToHome() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
