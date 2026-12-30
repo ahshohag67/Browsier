@@ -607,6 +607,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         tools += Item(R.drawable.ic_shot, "Screenshot") { takeScreenshot() }
         tools += Item(R.drawable.ic_speak, "Read aloud") { toggleReadAloud() }
         tools += Item(R.drawable.ic_mic, "Voice search") { voiceSearch() }
+        if (!isPrivate && !entrance.temporary) tools += Item(R.drawable.ic_note, "Quick notes") { notesSheet() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
