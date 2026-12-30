@@ -85,6 +85,14 @@ fun MainActivity.settingsSheet() {
         }
 
         val appearance = category("Appearance")
+        val theme = AppTheme.current(this)
+        entry(appearance, "Theme", AppTheme.label(theme)) {
+            val modes = AppTheme.modes
+            pick("Theme", modes.map { AppTheme.label(it) }, modes.indexOf(theme)) {
+                meter.setString("theme", modes[it])
+                recreateWithTabs()
+            }
+        }
         val zoom = store.number("zoom", 100)
         entry(appearance, "Text size", "$zoom%") {
             val sizes = listOf(80, 90, 100, 115, 130, 150, 175)

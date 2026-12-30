@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.drawable.RippleDrawable
 import android.net.ConnectivityManager
 import android.graphics.Bitmap
@@ -124,8 +126,23 @@ open class MainActivity : Activity(), PullButton.Listener {
     private val trayHeight get() = dp(170)
     private val tab get() = tabs[index]
 
+    override fun attachBaseContext(newBase: Context) {
+        val mode = AppTheme.current(newBase)
+        if (mode == AppTheme.SYSTEM) {
+            super.attachBaseContext(newBase)
+            return
+        }
+        val config = Configuration(newBase.resources.configuration)
+        val night = if (mode == AppTheme.DARK) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+        applyOverrideConfiguration(config)
+        super.attachBaseContext(newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val restoreTabs = pendingTabs || savedInstanceState != null
+        pendingTabs = false
         entrances = Entrances(applicationContext)
         if (!isPrivate) {
             if (!started) entrances.startUp()
@@ -139,7 +156,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         permissions = SitePermissions(this, store)
         startBytes = traffic()
         lastBytes = startBytes
-        if (!isPrivate && store.flag("restore", true)) store.links("tabs").forEach { tabs += Tab(it.title, it.url) }
+        if (!isPrivate && (restoreTabs || store.flag("restore", true))) store.links("tabs").forEach { tabs += Tab(it.title, it.url) }
         if (tabs.isEmpty()) tabs += Tab()
         index = store.currentTab.coerceIn(0, tabs.lastIndex)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
@@ -804,6 +821,15 @@ open class MainActivity : Activity(), PullButton.Listener {
     // endregion
 
     // region entrances
+
+    /** Rebuilds the activity for a new app-wide theme without dropping the open tabs. */
+    internal fun recreateWithTabs() {
+        store.save("tabs", tabs.map { Link(it.title, it.url) })
+        store.currentTab = index
+        pendingTabs = true
+        hideSheet()
+        recreate()
+    }
 
     internal fun currentEntrance() = entrance
 
@@ -1633,6 +1659,8 @@ open class MainActivity : Activity(), PullButton.Listener {
     private companion object {
         /** True once entrances were tidied in this run of the app. */
         private var started = false
+        /** Keeps open tabs across a deliberate activity recreation, even with Keep tabs off. */
+        private var pendingTabs = false
         const val FILE_REQUEST = 1
         val SIDE_DEFAULTS = listOf("reload", "back", "downloads", "newtab")
         val QUICK_DEFAULTS = listOf("closetab", "home", "forward", "bookmark", "share", "find")
