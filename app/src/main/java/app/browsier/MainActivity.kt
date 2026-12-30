@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.os.Process
 import android.view.Gravity
 import android.view.View
@@ -678,7 +679,7 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     private fun show() {
         tabs.forEach { it.web?.visibility = View.GONE }
-        if (tab.url.isEmpty()) {
+        if (tab.url.isEmpty() && tab.web == null) {
             drawHome()
             home.visibility = View.VISIBLE
         } else {
@@ -1132,6 +1133,7 @@ open class MainActivity : Activity(), PullButton.Listener {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            supportMultipleWindows = true
         }
         web.importantForAutofill =
             if (isPrivate) View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else View.IMPORTANT_FOR_AUTOFILL_YES
@@ -1185,6 +1187,34 @@ open class MainActivity : Activity(), PullButton.Listener {
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                if (store.flag("popups", true) && !isUserGesture) {
+                    toast("Pop-up blocked")
+                    return false
+                }
+                val popup = Tab()
+                val popupWeb = createWeb(popup)
+                prepare(popupWeb, "")
+                tabs += popup
+                index = tabs.lastIndex
+                show()
+                val transport = resultMsg.obj as WebView.WebViewTransport
+                transport.webView = popupWeb
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView) {
+                val at = tabs.indexOfFirst { it.web === window }
+                if (at < 0) return
+                destroy(tabs[at])
+                tabs.removeAt(at)
+                if (tabs.isEmpty()) tabs += Tab()
+                index = index.coerceAtMost(tabs.lastIndex)
+                if (at == index || at < index) show()
+                updateBar()
+            }
+
             override fun onPermissionRequest(request: PermissionRequest) = permissions.request(request)
 
             override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) =
