@@ -108,7 +108,7 @@ fun MainActivity.editEntrance(e: Entrance, isNew: Boolean) {
                     if (e.kind == kind) return@line
                     fun apply() {
                         e.kind = kind
-                        if (e.temporary) e.setPin("")
+                        if (e.temporary) e.lockWith("")
                         entrances.save()
                         entranceChanged(e, true)
                         again()
@@ -130,8 +130,8 @@ fun MainActivity.editEntrance(e: Entrance, isNew: Boolean) {
         if (!e.temporary) {
             val lock = line(R.drawable.ic_lock, "Lock with PIN", if (e.locked) "Asked every time you open it" else "Anyone can open it") {
                 flipped = "lock"
-                if (e.locked) askPin(e) { e.setPin(""); entrances.save(); entranceChanged(e, false); again() }
-                else choosePin { pin -> e.setPin(pin); entrances.save(); entranceChanged(e, false); toast("Lock is on"); again() }
+                if (e.locked) askPin(e) { e.lockWith(""); entrances.save(); entranceChanged(e, false); again() }
+                else choosePin { pin -> e.lockWith(pin); entrances.save(); entranceChanged(e, false); toast("Lock is on"); again() }
             }
             lock.background = rounded(color(R.color.surface), 16)
             val toggle = Toggle(this, e.locked, flipped == "lock")

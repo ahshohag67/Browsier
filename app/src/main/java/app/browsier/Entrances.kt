@@ -33,7 +33,7 @@ data class Entrance(
     /** The WebView profile holding its cookies and site data. Main uses the default one. */
     val profile: String? get() = if (main) null else "entrance_$id"
 
-    fun setPin(value: String) {
+    fun lockWith(value: String) {
         pin = if (value.isEmpty()) "" else "$id:${hash(value)}"
     }
 
