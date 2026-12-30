@@ -672,6 +672,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         val images = store.flag("images", true)
         web.settings.loadsImagesAutomatically = images
         web.settings.blockNetworkImage = !images
+        web.settings.mediaPlaybackRequiresUserGesture = !store.flag("autoplay", false)
         web.settings.textZoom = store.number("zoom", 100)
         cookies().setAcceptThirdPartyCookies(web, entrance.kind != Entrance.IDENTITY && !store.flag("block3p", true))
     }

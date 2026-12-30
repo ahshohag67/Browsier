@@ -82,6 +82,7 @@ fun MainActivity.settingsSheet() {
             redraw()
             reloadPages()
         }
+        flag(browsing, "Autoplay", "Let media play without a tap", "autoplay", false)
         flag(browsing, "Block pop-ups", "Block windows that try to open without a tap", "popups", true)
         flag(browsing, "JavaScript", "Turning it off breaks many sites", "js", true)
         val language = store.string("language", "")
