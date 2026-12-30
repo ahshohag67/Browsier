@@ -28,7 +28,7 @@ fun Context.text(value: String, size: Float = 14f, tint: Int = color(R.color.ink
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
-fun Context.button(label: String, fill: Int = color(R.color.page), tint: Int = color(R.color.ink), onClick: () -> Unit): TextView =
+fun Context.button(label: String, fill: Int = color(R.color.surface), tint: Int = color(R.color.ink), onClick: () -> Unit): TextView =
     text(label, 14f, tint).apply {
         gravity = Gravity.CENTER
         minHeight = dp(48)

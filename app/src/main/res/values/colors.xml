@@ -1,10 +1,14 @@
 <resources>
-    <color name="bg">#EDF2F1</color>
-    <color name="page">#FBFDFC</color>
-    <color name="ink">#10201F</color>
-    <color name="mute">#5B6E6C</color>
-    <color name="line">#D5E0DE</color>
-    <color name="brand">#0E7C74</color>
-    <color name="cap">#10201F</color>
-    <color name="capink">#EEF6F4</color>
+    <color name="bg">#E3E9EE</color>
+    <color name="page">#F2F5F7</color>
+    <color name="surface">#E3E9EE</color>
+    <color name="ink">#182A38</color>
+    <color name="mute">#4E6375</color>
+    <color name="slate">#5C7385</color>
+    <color name="line">#D3DCE3</color>
+    <color name="brand">#C88D55</color>
+    <color name="on_brand">#182A38</color>
+    <color name="tint">#7A5A3C</color>
+    <color name="cap">#FFFFFF</color>
+    <color name="capink">#182A38</color>
 </resources>

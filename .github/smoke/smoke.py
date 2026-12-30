@@ -85,13 +85,23 @@ adb("shell", "am", "start", "-W", "-n", "app.browsier/.MainActivity")
 time.sleep(8)
 shot("01-home"); check("home opens", "Library")
 
+def hold_middle():
+    at = find("Pull up for tabs")
+    if at:
+        adb("shell", "input", "swipe", str(at[0]), str(at[1]), str(at[0]), str(at[1]), "900")
+        time.sleep(1.5)
+
+tap("Pull up for tabs", 2); shot("01b-search"); check("tap opens search", "Close search")
+tap("Close search"); back() if find("Close search") else None
+hold_middle(); shot("01c-site-menu"); check("hold opens site menu", "Add shortcut"); back()
+
 open_url("https://example.com")
 nodes(); time.sleep(4)  # the first dump switches on the WebView's accessibility tree
 shot("02-page"); check("page loads", "Example Domain")
 
 pull_up(); shot("03-pulled"); check("menu shows", "Settings"); back()
 
-menu("Save offline", 4); menu("Library"); shot("04-library"); check("page saved offline", "Example Domain")
+menu("Save page", 4); menu("Library"); shot("04-library"); check("page saved offline", "Example Domain")
 tap("Example Domain", 4); shot("05-saved-page"); check("saved page opens", "Example Domain")
 
 open_url("https://en.wikipedia.org/wiki/Web_browser", 15)

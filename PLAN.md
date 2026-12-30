@@ -2,15 +2,17 @@
 
 Free, open-source Android browser for a worldwide audience. Kotlin + Android WebView, built by GitHub Actions.
 
-Interactive design preview (layout is not final): https://claude.ai/artifact/Wj8uibACLiuB78aHyM8mRF
+Interactive design preview (the app follows it): https://claude.ai/artifact/WmnWc8gJCHuSqtHCf1K8VU
+Changes are tried in the preview first, then in the app.
 
 ## Design rules
-- The bottom Pull Bar is the main attraction. Pull the middle button up: tabs below, menu from the top.
-- Middle button is a flat rectangle. Tap: search. Push left/right: change tab, with a soft bounce.
-- Soft animations; opening or switching a tab must be clearly visible.
-- Narrow side gaps.
-- One home for each feature, no duplicates.
-- No language-specific features; normal translation is fine.
+- One bar, two buttons on each side of the middle button: Reload/Stop, Back, [middle], Downloads, New tab.
+- Middle button: tap = full-screen search; hold = site menu from the top; drag up = tabs and menu;
+  press and slide sideways = change tab, with faint neighbour names. Sliding never opens search.
+- Hold a side button: it lifts and can be dropped on another button (swap) or on the shelf (replace).
+- Bottom sheets close when swiped down, the site menu when swiped up, and Back closes each.
+- Calm look: slate and amber, rounded cards, soft motion; a soft spring only for the bar and switches.
+- UI is English only. One home for each feature, no duplicates.
 
 ## Version 1 (in code, not yet tested on a phone)
 - [ ] Pull Bar, tabs, search, Back/Forward/Reload
@@ -38,11 +40,10 @@ Tick a box only after it works on a real phone.
 ## Rule for anyone (person or AI) continuing this
 Work in small steps, keep the build green, update this file after each step.
 
-## Current state (2026-12-28, version 0.3)
-- Branch `v1`. Gemini's four modules reviewed, fixed and wired in. Added Settings, add-on switches, private window
-  (Android 9+), offline library, translation (Google Translate), autofill (phone's password manager), site
-  permissions, data clearing, start-page pins. Not yet tested on a phone.
-- Left: task spaces (discuss name and flow with AH first), licence, release signing key.
+## Current state (2026-12-30, version 0.4)
+- Branch `v1`. Stage 1 of the new design is in the app: bar and gestures, search, site menu, grouped menu,
+  switches, new colours and icons. Features from 0.3 are unchanged. Not yet tested on a phone.
+- Font is the system sans (the preview's Manrope is not bundled).
 - Code: `app/src/main/java/app/browsier/`, modules in `features/`. No external libraries.
 
 ## Who writes what
@@ -57,7 +58,11 @@ Claude wires them into MainActivity and owns every file outside `features/`. Tas
 | `PageScripts.kt` | `object PageScripts { val HIGHLIGHTER: String; val COOKIE_REJECT: String; val DARK_PAGES: String }` |
 
 ## Remaining work
-Task spaces, then fixes from AH's phone testing.
+- Stage 2: home page settings (fully customisable home), theme choice, MISTPIER blog (off until a link is given).
+- Stage 3: entrances (separate cookies, history and data per entrance, lock, edit, delete with confirmation,
+  door animation; private is an entrance), saved passwords in the main entrance.
+- Then: download manager upgrades, media detection and audio+video join, merging duplicate features.
+- Licence, release signing key, fixes from phone testing.
 
 ## Not possible or later
 Chrome extensions (WebView cannot run them), VPN, YouTube downloading, server-side compression, account sync (needs a server).

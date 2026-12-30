@@ -5,6 +5,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.drawable.RippleDrawable
 import android.net.ConnectivityManager
 import android.graphics.Bitmap
 import android.net.TrafficStats
@@ -14,14 +16,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import android.text.SpannableString
-import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
+import kotlin.math.tanh
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -35,6 +36,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.HorizontalScrollView
@@ -53,6 +55,7 @@ import java.util.Locale
 class Tab(var title: String = "", var url: String = "") {
     var web: WebView? = null
     var desktop = false
+    var loading = false
 }
 
 open class MainActivity : Activity(), PullButton.Listener {
@@ -63,6 +66,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     private lateinit var permissions: SitePermissions
     private var downloadsOpen = false
     private var upgraded = ""
+    private var pullLabel: android.widget.TextView? = null
 
     private lateinit var pageHost: FrameLayout
     private lateinit var home: ScrollView
@@ -71,9 +75,18 @@ open class MainActivity : Activity(), PullButton.Listener {
     private lateinit var menu: ScrollView
     private lateinit var dock: LinearLayout
     private lateinit var tray: HorizontalScrollView
-    private lateinit var sheet: ScrollView
+    private lateinit var sheet: SwipeScroll
+    private lateinit var site: SwipeScroll
+    private lateinit var searchPage: LinearLayout
+    private lateinit var root: FrameLayout
+    private lateinit var bar: LinearLayout
+    private lateinit var pull: PullButton
+    private lateinit var leftNames: LinearLayout
+    private lateinit var rightNames: LinearLayout
+    private var sheetTitle = ""
+    internal var flipped = ""
     private lateinit var quick: LinearLayout
-    private val slots = mutableListOf<android.widget.TextView>()
+    private val slots = mutableListOf<ImageView>()
     private val ticker = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -144,6 +157,8 @@ open class MainActivity : Activity(), PullButton.Listener {
         val data = intent?.data ?: return
         if (intent.action != Intent.ACTION_VIEW || data.scheme !in listOf("http", "https")) return
         hideSheet()
+        hideSearch()
+        hideSite()
         settle(false)
         if (tab.url.isNotEmpty()) newTab()
         load(data.toString())
@@ -152,7 +167,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     // region layout
 
     private fun buildLayout() {
-        val root = FrameLayout(this)
+        root = FrameLayout(this)
         root.setBackgroundColor(color(R.color.bg))
 
         pageHost = FrameLayout(this)
@@ -170,38 +185,48 @@ open class MainActivity : Activity(), PullButton.Listener {
         scrim.setBackgroundColor(0xFF06100F.toInt())
         scrim.alpha = 0f
         scrim.visibility = View.GONE
-        scrim.setOnClickListener { hideSheet(); settle(false) }
+        scrim.setOnClickListener { hideSheet(); hideSite(); settle(false) }
         root.addView(scrim)
 
         menu = ScrollView(this)
-        menu.background = rounded(color(R.color.bg), 24)
+        menu.background = rounded(color(R.color.page), 24)
         menu.visibility = View.INVISIBLE
         root.addView(menu, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(4), dp(4), dp(4), trayHeight + dp(136)) })
 
         dock = column()
-        val bar = row()
-        bar.background = rounded(color(R.color.cap), 26)
+        bar = row()
+        bar.background = rounded(color(R.color.cap), 28)
+        bar.elevation = dp(6).toFloat()
         bar.setPadding(dp(6), dp(6), dp(6), dp(6))
         slots.clear()
         repeat(4) { i ->
-            val view = barButton("") { run(slotId(i)) }
-            view.setOnLongClickListener { choose("slot$i", SIDE_DEFAULTS[i]); true }
+            val view = glyph(R.drawable.ic_plus, color(R.color.capink))
+            view.setPadding(dp(11), dp(11), dp(11), dp(11))
+            view.isClickable = true
+            view.isFocusable = true
+            view.background = RippleDrawable(ColorStateList.valueOf(color(R.color.line)), null, rounded(-1, 22))
+            liftable(view, { run(slotId(i)) }, { x, y -> lift(i, x, y) }, { x, y -> drag(x, y) }, { drop(it) })
             slots += view
         }
-        val pull = PullButton(this, this)
-        pull.background = rounded((color(R.color.capink) and 0x00FFFFFF) or 0x24000000, 16)
+        pull = PullButton(this, this)
+        pull.background = rounded((color(R.color.slate) and 0x00FFFFFF) or 0x2E000000, 20)
         val handle = View(this)
-        handle.background = rounded(color(R.color.capink), 3)
+        handle.background = rounded(color(R.color.brand), 3)
         pull.add(handle, dp(30), dp(3))
-        pull.add(text("Search", 11f, color(R.color.capink), true), -2, -2)
-        pull.setOnClickListener { if (open > 0f) settle(false) else searchSheet() }
-        bar.add(slots[0], dp(52), dp(44))
-        bar.add(slots[1], dp(40), dp(44))
+        val label = text("Search or type URL", 11f, color(R.color.capink), true)
+        label.maxLines = 1
+        label.ellipsize = android.text.TextUtils.TruncateAt.END
+        label.setPadding(dp(8), dp(3), dp(8), 0)
+        pullLabel = label
+        pull.add(label, -2, -2)
+        pull.setOnClickListener { if (open > 0f) settle(false) else openSearch() }
+        bar.add(slots[0], dp(46), dp(44))
+        bar.add(slots[1], dp(46), dp(44))
         bar.add(pull, 0, dp(44), 1f, 0)
-        bar.add(slots[2], dp(40), dp(44))
-        bar.add(slots[3], dp(48), dp(44))
+        bar.add(slots[2], dp(46), dp(44))
+        bar.add(slots[3], dp(46), dp(44))
         quick = row()
-        quick.background = rounded(color(R.color.bg), 22)
+        quick.background = rounded(color(R.color.page), 22)
         quick.setPadding(dp(4), dp(4), dp(4), dp(4))
         quick.visibility = View.INVISIBLE
         dock.add(quick, -1, dp(62))
@@ -214,10 +239,34 @@ open class MainActivity : Activity(), PullButton.Listener {
         dock.translationY = trayHeight.toFloat()
         root.addView(dock, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(4), 0, dp(4), dp(6)) })
 
-        sheet = ScrollView(this)
-        sheet.background = rounded(color(R.color.bg), 24)
+        leftNames = column()
+        rightNames = column()
+        listOf(leftNames to Gravity.START, rightNames to Gravity.END).forEach { (names, side) ->
+            names.gravity = side
+            names.alpha = 0f
+            val width = resources.displayMetrics.widthPixels / 2 - dp(8)
+            root.addView(names, FrameLayout.LayoutParams(width, -2, Gravity.BOTTOM or side).apply { setMargins(dp(6), 0, dp(6), dp(72)) })
+        }
+
+        sheet = SwipeScroll(this, 1) { hideSheet() }
+        sheet.background = rounded(color(R.color.page), 24)
         sheet.visibility = View.GONE
+        sheet.elevation = dp(8).toFloat()
         root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(4), dp(40), dp(4), dp(4)) })
+
+        site = SwipeScroll(this, -1) { hideSite() }
+        site.background = rounded(color(R.color.page), 28)
+        site.visibility = View.GONE
+        site.elevation = dp(8).toFloat()
+        root.addView(site, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(4), dp(4), dp(4), dp(72)) })
+
+        searchPage = column()
+        searchPage.setBackgroundColor(color(R.color.page))
+        searchPage.setPadding(dp(10), dp(10), dp(10), 0)
+        searchPage.isClickable = true
+        searchPage.visibility = View.GONE
+        searchPage.elevation = dp(10).toFloat()
+        root.addView(searchPage, FrameLayout.LayoutParams(-1, -1))
 
         // Keep everything clear of the status bar, navigation bar and keyboard.
         root.setOnApplyWindowInsetsListener { view, insets ->
@@ -234,12 +283,6 @@ open class MainActivity : Activity(), PullButton.Listener {
         setContentView(root)
     }
 
-    private fun barButton(label: String, onClick: () -> Unit) =
-        button(label, color(R.color.cap), color(R.color.capink), onClick).apply {
-            minHeight = 0
-            setPadding(0, 0, 0, 0)
-        }
-
     // endregion
 
     // region pull bar
@@ -247,16 +290,162 @@ open class MainActivity : Activity(), PullButton.Listener {
     override fun openness() = open
     override fun travel() = trayHeight.toFloat()
 
+    private val showNames = Runnable { names(true) }
+
+    override fun onPress() {
+        ticker.postDelayed(showNames, 120)
+    }
+
+    override fun onHold() {
+        names(false)
+        siteMenu()
+    }
+
+    override fun onHoldEnd() = hideSite()
+
     override fun onDrag(open: Float) {
+        ticker.removeCallbacks(showNames)
+        names(false)
         if (this.open == 0f) refreshPanels()
         paint(open)
+    }
+
+    /** The button travels with the finger, pulling its neighbours a little. */
+    override fun onSlide(dx: Float) {
+        names(true)
+        val move = dp(48) * tanh(dx / dp(80))
+        pull.animate().cancel()
+        pull.translationX = move
+        slots.forEachIndexed { i, view ->
+            val near = if (move < 0) i < 2 else i > 1
+            view.translationX = if (near) move * (if (i == 1 || i == 2) 0.35f else 0.18f) else 0f
+        }
+        leftNames.alpha = if (dx > dp(24)) 1f else 0.7f
+        rightNames.alpha = if (dx < -dp(24)) 1f else 0.7f
+    }
+
+    override fun onEnd() {
+        ticker.removeCallbacks(showNames)
+        names(false)
+        (slots + pull).forEach {
+            it.animate().translationX(0f).setInterpolator(OvershootInterpolator(2.2f)).setDuration(500).start()
+        }
     }
 
     override fun onRelease(open: Boolean) = settle(open)
 
     override fun onSwitch(direction: Int) {
-        if (tabs.size < 2) return
-        switchTo((index + direction + tabs.size) % tabs.size, direction)
+        val target = index + direction
+        if (target in tabs.indices) switchTo(target, direction)
+    }
+
+    /** Faint names of the neighbouring tabs on both sides. */
+    private fun names(show: Boolean) {
+        if (!show) {
+            leftNames.animate().alpha(0f).setDuration(200).start()
+            rightNames.animate().alpha(0f).setDuration(200).start()
+            return
+        }
+        if (leftNames.alpha > 0f || rightNames.alpha > 0f) return
+        fun fill(box: LinearLayout, list: List<Tab>, label: (String) -> String) {
+            box.removeAllViews()
+            list.take(3).reversed().forEach { t ->
+                val chip = text(label(t.title.ifEmpty { "New tab" }), 12f)
+                chip.background = rounded(color(R.color.surface), 14)
+                chip.setPadding(dp(12), dp(8), dp(12), dp(8))
+                chip.maxLines = 1
+                chip.ellipsize = android.text.TextUtils.TruncateAt.END
+                box.add(chip, -2, -2, 0f, 2)
+            }
+        }
+        fill(leftNames, tabs.subList(0, index).reversed()) { "‹ $it" }
+        fill(rightNames, tabs.subList(index + 1, tabs.size)) { "$it ›" }
+        leftNames.animate().alpha(0.85f).setDuration(220).start()
+        rightNames.animate().alpha(0.85f).setDuration(220).start()
+    }
+
+    // endregion
+
+    // region lift and move a bar button
+
+    private var lifted = -1
+    private var fly: ImageView? = null
+    private var shelf: GridLayout? = null
+    private var target: View? = null
+
+    private fun lift(slot: Int, x: Float, y: Float) {
+        if (open > 0f) return
+        lifted = slot
+        slots[slot].visibility = View.INVISIBLE
+        val used = slots.indices.map { slotId(it) }
+        val grid = GridLayout(this)
+        grid.columnCount = 4
+        grid.background = rounded(color(R.color.page), 26)
+        grid.elevation = dp(8).toFloat()
+        grid.setPadding(dp(6), dp(6), dp(6), dp(6))
+        val width = (resources.displayMetrics.widthPixels - dp(20)) / 4
+        actions.filter { it.id !in used }.forEach { a ->
+            val item = cell(a.icon, a.label) {}
+            item.tag = a.id
+            grid.addView(item, GridLayout.LayoutParams().apply { this.width = width; height = dp(58) })
+        }
+        root.addView(grid, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(4), 0, dp(4), dp(72)) })
+        grid.alpha = 0f
+        grid.translationY = dp(20).toFloat()
+        grid.animate().alpha(1f).translationY(0f).setDuration(280).setInterpolator(soft).start()
+        shelf = grid
+        val ball = glyph(action(slotId(slot)).icon, color(R.color.ink))
+        ball.background = rounded(color(R.color.page), 28, color(R.color.brand))
+        ball.setPadding(dp(16), dp(16), dp(16), dp(16))
+        ball.elevation = dp(14).toFloat()
+        root.addView(ball, FrameLayout.LayoutParams(dp(56), dp(56)))
+        ball.scaleX = 0.6f
+        ball.scaleY = 0.6f
+        ball.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(3f)).setDuration(280).start()
+        fly = ball
+        drag(x, y)
+    }
+
+    private fun over(view: View, x: Float, y: Float): Boolean {
+        val at = IntArray(2)
+        view.getLocationOnScreen(at)
+        return x >= at[0] && x <= at[0] + view.width && y >= at[1] - dp(8) && y <= at[1] + view.height + dp(8)
+    }
+
+    private fun drag(x: Float, y: Float) {
+        val ball = fly ?: return
+        val at = IntArray(2)
+        root.getLocationOnScreen(at)
+        ball.x = x - at[0] - dp(28)
+        ball.y = y - at[1] - dp(64)
+        val grid = shelf ?: return
+        val places = slots.filterIndexed { i, _ -> i != lifted } + (0 until grid.childCount).map { grid.getChildAt(it) }
+        target = places.firstOrNull { over(it, x, y) }
+        places.forEach {
+            val scale = if (it === target) 1.22f else 1f
+            it.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
+        }
+    }
+
+    private fun drop(keep: Boolean) {
+        if (lifted < 0) return
+        val hit = target
+        if (keep && hit != null) {
+            val other = slots.indexOfFirst { it === hit }
+            if (other >= 0) {
+                val moved = slotId(lifted)
+                store.setButton("bar$lifted", slotId(other))
+                store.setButton("bar$other", moved)
+            } else store.setButton("bar$lifted", hit.tag as String)
+        }
+        slots.forEach { it.visibility = View.VISIBLE; it.scaleX = 1f; it.scaleY = 1f }
+        fly?.let { root.removeView(it) }
+        shelf?.let { root.removeView(it) }
+        fly = null
+        shelf = null
+        target = null
+        lifted = -1
+        updateBar()
     }
 
     private fun menuHidden() = -(menu.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels) - dp(24).toFloat()
@@ -296,43 +485,44 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     private fun refreshPanels() {
         refreshQuick()
-        // Menu from the top
-        val grid = GridLayout(this)
-        grid.columnCount = 4
-        val items = mutableListOf<Pair<String, () -> Unit>>(
-            "New tab" to { newTab() },
-            "Close tab" to { closeTab() },
-            "Home" to { goHome() },
-            "Reload" to { tab.web?.reload(); Unit },
-            (if (isBookmarked()) "Unbookmark" else "Bookmark") to { toggleBookmark() },
-            "Bookmarks" to { linkSheet("Bookmarks", "bookmarks") },
-            "History" to { linkSheet("History", "history") },
-            "Downloads" to { downloadSheet() },
-            "Save offline" to { saveOffline() },
-            "Library" to { librarySheet() },
-            "Share" to { share() },
-            "Find" to { findSheet() },
-            "Translate" to { translate() },
-            (if (tab.desktop) "Mobile site" else "Desktop site") to { toggleDesktop() }
+        // Menu from the top: one home for each feature
+        class Item(val icon: Int, val label: String, val run: () -> Unit)
+        val page = mutableListOf(
+            Item(R.drawable.ic_lang, "Translate") { translate() },
+            Item(R.drawable.ic_desk, if (tab.desktop) "Mobile site" else "Desktop site") { toggleDesktop() },
+            Item(R.drawable.ic_save, "Save page") { saveOffline() }
         )
-        if (store.flag("reader", true)) items += "Reader" to { script(ReaderMode.SCRIPT) }
-        if (store.flag("highlighter", false)) items += "Highlight" to { script(PageScripts.HIGHLIGHTER) }
-        if (store.flag("dark", false)) items += "Dark page" to { script(PageScripts.DARK_PAGES) }
-        if (!isPrivate && Build.VERSION.SDK_INT >= 28) items += "Private" to { openPrivate() }
-        if (!isPrivate) items += "Settings" to { settingsSheet() }
-        val cell = (resources.displayMetrics.widthPixels - dp(24)) / 4 - dp(8)
-        items.forEach { (label, action) ->
-            val view = button(label) { settle(false); action() }
-            view.textSize = 12f
-            val params = GridLayout.LayoutParams()
-            params.width = cell
-            params.height = dp(56)
-            params.setMargins(dp(4), dp(4), dp(4), dp(4))
-            grid.addView(view, params)
+        if (store.flag("reader", true)) page.add(1, Item(R.drawable.ic_read, "Reader") { script(ReaderMode.SCRIPT) })
+        if (store.flag("highlighter", false)) page += Item(R.drawable.ic_marks, "Highlight") { script(PageScripts.HIGHLIGHTER) }
+        if (store.flag("dark", false)) page += Item(R.drawable.ic_moon, "Dark page") { script(PageScripts.DARK_PAGES) }
+        val saved = mutableListOf(
+            Item(R.drawable.ic_marks, "Bookmarks") { linkSheet("Bookmarks", "bookmarks") },
+            Item(R.drawable.ic_clock, "History") { linkSheet("History", "history") },
+            Item(R.drawable.ic_book, "Library") { librarySheet() }
+        )
+        if (slots.indices.none { slotId(it) == "downloads" }) saved += Item(R.drawable.ic_down, "Downloads") { downloadSheet() }
+        val browser = mutableListOf<Item>()
+        if (!isPrivate && Build.VERSION.SDK_INT >= 28) browser += Item(R.drawable.ic_mask, "Private") { openPrivate() }
+        browser += Item(R.drawable.ic_addon, "Add-ons") { addOnSheet() }
+        browser += Item(R.drawable.ic_data, "Data") { dataSheet() }
+        if (!isPrivate) browser += Item(R.drawable.ic_gear, "Settings") { settingsSheet() }
+
+        val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
+        val list = column()
+        list.setPadding(dp(4), dp(4), dp(4), dp(4))
+        listOf("This page" to page, "Saved" to saved, "Browser" to browser).forEach { (title, items) ->
+            val group = card(title)
+            val grid = GridLayout(this)
+            grid.columnCount = 4
+            items.forEach { item ->
+                val view = cell(item.icon, item.label) { settle(false); item.run() }
+                grid.addView(view, GridLayout.LayoutParams().apply { this.width = width; height = dp(62) })
+            }
+            group.add(grid)
+            list.add(group, margin = 3)
         }
-        grid.setPadding(dp(8), dp(10), dp(8), dp(10))
         menu.removeAllViews()
-        menu.addView(grid)
+        menu.addView(list)
 
         // Tabs under the bar
         val strip = row()
@@ -406,13 +596,18 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     private fun updateBar() {
         val web = tab.web
+        pullLabel?.text = when {
+            tab.url.isEmpty() -> "Search or type URL"
+            isSaved(tab.url) -> tab.title
+            else -> Uri.parse(tab.url).host?.removePrefix("www.") ?: tab.title
+        }
         slots.forEachIndexed { i, view ->
             val action = action(slotId(i))
-            view.text = if (action.id == "data") "${size(today())}\ntoday" else action.icon
-            view.textSize = if (action.id == "data") 10f else 22f
-            view.contentDescription = action.label
+            val stop = action.id == "reload" && tab.loading
+            view.setImageResource(if (stop) R.drawable.ic_close else action.icon)
+            view.contentDescription = if (stop) "Stop" else action.label
             view.alpha = when (action.id) {
-                "back" -> if (tab.url.isNotEmpty()) 1f else 0.3f
+                "back", "reload" -> if (tab.url.isNotEmpty()) 1f else 0.3f
                 "forward" -> if (web?.canGoForward() == true) 1f else 0.3f
                 else -> 1f
             }
@@ -465,33 +660,36 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     // region customizable buttons
 
-    private class Action(val id: String, val icon: String, val label: String, val run: () -> Unit)
+    private class Action(val id: String, val icon: Int, val label: String, val run: () -> Unit)
 
     private val actions by lazy {
         listOf(
-            Action("back", "‹", "Back") { tab.web?.let { if (it.canGoBack()) it.goBack() else goHome() }; Unit },
-            Action("forward", "›", "Forward") { goForward() },
-            Action("downloads", "↓", "Downloads") { downloadSheet() },
-            Action("data", "◔", "Data used") { dataSheet() },
-            Action("newtab", "＋", "New tab") { newTab() },
-            Action("closetab", "×", "Close tab") { closeTab() },
-            Action("reload", "↻", "Reload") { tab.web?.reload(); Unit },
-            Action("home", "⌂", "Home") { goHome() },
-            Action("bookmark", "☆", "Bookmark") { toggleBookmark() },
-            Action("bookmarks", "★", "Bookmarks") { linkSheet("Bookmarks", "bookmarks") },
-            Action("history", "◷", "History") { linkSheet("History", "history") },
-            Action("share", "↗", "Share") { share() },
-            Action("find", "⌕", "Find") { findSheet() },
-            Action("library", "▤", "Library") { librarySheet() },
-            Action("save", "⤓", "Save offline") { saveOffline() },
-            Action("translate", "⇄", "Translate") { translate() },
-            Action("desktop", "▭", "Desktop site") { toggleDesktop() }
+            Action("back", R.drawable.ic_back, "Back") { tab.web?.let { if (it.canGoBack()) it.goBack() else goHome() }; Unit },
+            Action("forward", R.drawable.ic_fwd, "Forward") { goForward() },
+            Action("downloads", R.drawable.ic_down, "Downloads") { downloadSheet() },
+            Action("data", R.drawable.ic_data, "Data used") { dataSheet() },
+            Action("newtab", R.drawable.ic_plus, "New tab") { newTab() },
+            Action("closetab", R.drawable.ic_close, "Close tab") { closeTab() },
+            Action("reload", R.drawable.ic_reload, "Reload") {
+                tab.web?.let { if (tab.loading) { it.stopLoading(); tab.loading = false } else it.reload() }
+                Unit
+            },
+            Action("home", R.drawable.ic_home, "Home") { goHome() },
+            Action("bookmark", R.drawable.ic_star, "Bookmark") { toggleBookmark() },
+            Action("bookmarks", R.drawable.ic_marks, "Bookmarks") { linkSheet("Bookmarks", "bookmarks") },
+            Action("history", R.drawable.ic_clock, "History") { linkSheet("History", "history") },
+            Action("share", R.drawable.ic_share, "Share") { share() },
+            Action("find", R.drawable.ic_find, "Find") { findSheet() },
+            Action("library", R.drawable.ic_book, "Library") { librarySheet() },
+            Action("save", R.drawable.ic_save, "Save page") { saveOffline() },
+            Action("translate", R.drawable.ic_lang, "Translate") { translate() },
+            Action("desktop", R.drawable.ic_desk, "Desktop site") { toggleDesktop() }
         )
     }
 
     private fun action(id: String) = actions.firstOrNull { it.id == id } ?: actions[0]
 
-    private fun slotId(i: Int) = store.button("slot$i", SIDE_DEFAULTS[i])
+    private fun slotId(i: Int) = store.button("bar$i", SIDE_DEFAULTS[i])
 
     private fun run(id: String) {
         settle(false)
@@ -499,15 +697,14 @@ open class MainActivity : Activity(), PullButton.Listener {
         updateBar()
     }
 
-    /** Long-press a button to pick what it does. */
+    /** Long-press a quick button to pick what it does. */
     private fun choose(key: String, fallback: String) {
         val current = actions.indexOfFirst { it.id == store.button(key, fallback) }
         AlertDialog.Builder(this)
             .setTitle("Change this button")
-            .setSingleChoiceItems(actions.map { "${it.icon}  ${it.label}" }.toTypedArray(), current) { dialog, which ->
+            .setSingleChoiceItems(actions.map { it.label }.toTypedArray(), current) { dialog, which ->
                 store.setButton(key, actions[which].id)
                 refreshQuick()
-                updateBar()
                 dialog.dismiss()
             }
             .show()
@@ -518,12 +715,9 @@ open class MainActivity : Activity(), PullButton.Listener {
         quick.removeAllViews()
         QUICK_DEFAULTS.forEachIndexed { i, fallback ->
             val action = action(store.button("quick$i", fallback))
-            val view = button("${action.icon}\n${action.label}") { run(action.id) }
-            view.textSize = 10f
-            view.maxLines = 2
-            view.setPadding(dp(1), dp(4), dp(1), dp(4))
+            val view = cell(action.icon, action.label) { run(action.id) }
             view.setOnLongClickListener { choose("quick$i", fallback); true }
-            quick.add(view, 0, -1, 1f, 2)
+            quick.add(view, 0, -1, 1f, 1)
         }
     }
 
@@ -647,12 +841,14 @@ open class MainActivity : Activity(), PullButton.Listener {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 t.url = url
+                t.loading = true
                 prepare(view, url)
                 if (t === tabs.getOrNull(index)) updateBar()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 t.url = url
+                t.loading = false
                 if (!isSaved(url)) {
                     t.title = view.title ?: url
                     store.addHistory(Link(t.title, url))
@@ -729,42 +925,36 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     private fun drawHome() {
         val box = column()
-        box.setPadding(dp(16), dp(20), dp(16), dp(20))
-        box.add(text(if (isPrivate) "Private window" else "Browsier", 30f, bold = true))
+        box.setPadding(dp(12), dp(20), dp(12), dp(20))
+        box.add(text(if (isPrivate) "Private window" else "Browsier", 26f, bold = true), margin = 4)
         if (isPrivate) {
             box.add(text("History, cookies and tabs from this window are erased when you close it. Sites and your network can still see you. Downloaded files stay.", 13f, color(R.color.mute)), margin = 6)
             box.add(button("Close private window") { finish() }, margin = 6)
         } else {
-            val pins = row()
-            val features = mutableListOf<Pair<String, () -> Unit>>(
-                "▤\nLibrary" to { librarySheet() },
-                "⊞\nAdd-ons" to { addOnSheet() },
-                "◔\nData" to { dataSheet() }
-            )
-            if (Build.VERSION.SDK_INT >= 28) features += "◐\nPrivate" to { openPrivate() }
-            features.forEach { (label, open) ->
-                val pin = button(label, color(R.color.bg)) { open() }
-                pin.textSize = 12f
-                pin.text = SpannableString(label).apply { setSpan(RelativeSizeSpan(1.9f), 0, label.indexOf('\n'), 0) }
-                pins.add(pin, 0, dp(72), 1f, 3)
-            }
-            box.add(pins, margin = 4)
+            val pins = card()
+            val line = row()
+            line.add(cell(R.drawable.ic_book, "Library") { librarySheet() }, 0, dp(64), 1f)
+            line.add(cell(R.drawable.ic_addon, "Add-ons") { addOnSheet() }, 0, dp(64), 1f)
+            line.add(cell(R.drawable.ic_data, "Data") { dataSheet() }, 0, dp(64), 1f)
+            if (Build.VERSION.SDK_INT >= 28) line.add(cell(R.drawable.ic_mask, "Private") { openPrivate() }, 0, dp(64), 1f)
+            pins.add(line)
+            box.add(pins, margin = 6)
         }
-        box.add(text("Shortcuts", 15f, bold = true), margin = 6)
+        val group = card("Shortcuts")
         val shorts = store.links("shortcuts", listOf(
             Link("Wikipedia", "https://wikipedia.org"),
             Link("GitHub", "https://github.com")
         ))
         val grid = GridLayout(this)
         grid.columnCount = 4
-        val cell = (resources.displayMetrics.widthPixels - dp(40)) / 4
+        val cell = (resources.displayMetrics.widthPixels - dp(60)) / 4
         fun tile(letter: String, name: String, onClick: () -> Unit, onHold: (() -> Unit)? = null) {
             val view = column()
             view.gravity = Gravity.CENTER_HORIZONTAL
-            val icon = text(letter, 20f, bold = true)
+            val icon = text(letter, 18f, bold = true)
             icon.gravity = Gravity.CENTER
-            icon.background = rounded(color(R.color.bg), 18, color(R.color.line))
-            view.add(icon, dp(56), dp(56))
+            icon.background = rounded(color(R.color.page), 16)
+            view.add(icon, dp(48), dp(48))
             val label = text(name, 11f)
             label.maxLines = 1
             label.gravity = Gravity.CENTER
@@ -786,7 +976,8 @@ open class MainActivity : Activity(), PullButton.Listener {
             }
         }
         tile("+", "Add", { addShortcutSheet(shorts) })
-        box.add(grid)
+        group.add(grid)
+        box.add(group, margin = 6)
         home.removeAllViews()
         home.addView(box)
     }
@@ -794,6 +985,9 @@ open class MainActivity : Activity(), PullButton.Listener {
     internal fun showSheet(title: String, fill: (LinearLayout) -> Unit) {
         downloadsOpen = false
         settle(false)
+        hideSite()
+        val keep = if (sheetTitle == title && sheet.visibility == View.VISIBLE) sheet.scrollY else 0
+        sheetTitle = title
         val box = column()
         box.setPadding(dp(12), dp(14), dp(12), dp(12))
         box.add(text(title, 18f, bold = true), margin = 4)
@@ -802,6 +996,9 @@ open class MainActivity : Activity(), PullButton.Listener {
         sheet.addView(box)
         val wasHidden = sheet.visibility != View.VISIBLE
         sheet.visibility = View.VISIBLE
+        sheet.translationY = 0f
+        sheet.alpha = 1f
+        sheet.post { sheet.scrollTo(0, keep) }
         scrim.animate().cancel()
         scrim.visibility = View.VISIBLE
         scrim.alpha = 0.5f
@@ -827,7 +1024,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         setSingleLine()
         setTextColor(color(R.color.ink))
         setHintTextColor(color(R.color.mute))
-        background = rounded(color(R.color.page), 16, color(R.color.line))
+        background = rounded(color(R.color.surface), 16)
         setPadding(dp(14), dp(12), dp(14), dp(12))
     }
 
@@ -838,20 +1035,149 @@ open class MainActivity : Activity(), PullButton.Listener {
         }, 120)
     }
 
-    private fun searchSheet() {
+    private fun hideKeyboard(view: View) {
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0)
+    }
+
+    private fun hideSearch() {
+        if (searchPage.visibility != View.VISIBLE) return
+        hideKeyboard(searchPage)
+        searchPage.visibility = View.GONE
+        searchPage.removeAllViews()
+    }
+
+    /** One tap on the middle button: search, full screen. */
+    private fun openSearch() {
+        hideSheet()
+        hideSite()
         val field = input("Search or type a URL")
         field.imeOptions = EditorInfo.IME_ACTION_GO
-        fun go() {
-            val value = field.text.toString()
-            hideSheet()
+        field.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        val current = if (tab.url.startsWith("http")) tab.url else ""
+        field.setText(current)
+        field.setSelectAllOnFocus(true)
+        val results = column()
+        fun go(value: String) {
+            if (value.isBlank()) return
+            hideSearch()
             load(value)
         }
-        field.setOnEditorActionListener { _, _, _ -> go(); true }
-        showSheet("Search") { box ->
-            box.add(field, margin = 4)
-            box.add(button("Go", color(R.color.brand), color(R.color.page)) { go() }, margin = 4)
+        fun fill() {
+            val typed = field.text.toString().trim()
+            val query = if (typed == current) "" else typed.lowercase()
+            results.removeAllViews()
+            if (query.isNotEmpty()) {
+                val card = card()
+                card.add(line(R.drawable.ic_find, typed, "Search " + store.string("search", "DuckDuckGo")) { go(typed) })
+                results.add(card, margin = 4)
+            }
+            fun section(title: String, icon: Int, links: List<Link>) {
+                val hits = links.distinctBy { it.url }
+                    .filter { it.title.lowercase().contains(query) || it.url.lowercase().contains(query) }.take(4)
+                if (hits.isEmpty()) return
+                val card = card(title)
+                hits.forEach { link -> card.add(line(icon, link.title, link.url) { go(link.url) }) }
+                results.add(card, margin = 4)
+            }
+            section("Recent", R.drawable.ic_clock, store.links("history"))
+            section("Bookmarks", R.drawable.ic_star, store.links("bookmarks"))
+            if (query.isEmpty()) section("Shortcuts", R.drawable.ic_home, store.links("shortcuts"))
         }
+        field.setOnEditorActionListener { _, _, _ -> go(field.text.toString()); true }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable) = fill()
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        })
+        val top = row()
+        fun small(icon: Int, name: String, onClick: () -> Unit) {
+            val view = glyph(icon)
+            view.setPadding(dp(10), dp(10), dp(10), dp(10))
+            view.contentDescription = name
+            tappable(view, 0, 22, onClick)
+            top.add(view, dp(44), dp(44))
+        }
+        small(R.drawable.ic_back, "Close search") { hideSearch() }
+        top.add(field, 0, -2, 1f)
+        small(R.drawable.ic_close, "Clear") { field.setText("") }
+        searchPage.removeAllViews()
+        searchPage.add(top)
+        val scroll = ScrollView(this)
+        scroll.addView(results)
+        searchPage.add(scroll, -1, 0, 1f)
+        fill()
+        searchPage.visibility = View.VISIBLE
+        searchPage.alpha = 0f
+        searchPage.translationY = dp(80).toFloat()
+        searchPage.animate().alpha(1f).translationY(0f).setInterpolator(soft).setDuration(300).start()
         focus(field)
+    }
+
+    private fun hideSite() {
+        if (site.visibility != View.VISIBLE) return
+        site.visibility = View.GONE
+        site.removeAllViews()
+        if (sheet.visibility != View.VISIBLE && open == 0f) scrim.visibility = View.GONE
+    }
+
+    /** Hold the middle button: what this site offers. */
+    private fun siteMenu() {
+        hideSheet()
+        val box = column()
+        box.setPadding(dp(10), dp(12), dp(10), dp(10))
+        val on = tab.url.isNotEmpty()
+        val host = if (on) Uri.parse(tab.url).host ?: tab.title else "Home page"
+        val title = text(host, 17f, bold = true)
+        title.gravity = Gravity.CENTER
+        box.add(title, margin = 4)
+        fun item(icon: Int, name: String, detail: String = "", run: () -> Unit) =
+            box.add(line(icon, name, detail) { hideSite(); run() })
+        if (on) {
+            val secure = tab.url.startsWith("https://")
+            item(R.drawable.ic_lock, if (isSaved(tab.url)) "Saved copy on this phone" else if (secure) "Connection is secure" else "Connection is not secure") {}
+            if (tab.url.startsWith("http")) item(R.drawable.ic_data, "Cookies and site data", "Tap to clear for this site") { clearSite(tab.url) }
+            item(R.drawable.ic_link, "Copy link") { copyLink() }
+            item(R.drawable.ic_share, "Share") { share() }
+            item(R.drawable.ic_star, if (isBookmarked()) "Remove bookmark" else "Bookmark") { toggleBookmark() }
+            item(R.drawable.ic_desk, if (tab.desktop) "Mobile site" else "Desktop site") { toggleDesktop() }
+            item(R.drawable.ic_gear, "Site permissions", "Camera, location, microphone") { permissionSheet() }
+        } else {
+            item(R.drawable.ic_plus, "Add shortcut") {
+                addShortcutSheet(store.links("shortcuts", listOf(Link("Wikipedia", "https://wikipedia.org"), Link("GitHub", "https://github.com"))))
+            }
+        }
+        site.removeAllViews()
+        site.addView(box)
+        site.visibility = View.VISIBLE
+        scrim.animate().cancel()
+        scrim.visibility = View.VISIBLE
+        scrim.alpha = 0.5f
+        site.translationY = -dp(40).toFloat()
+        site.alpha = 0f
+        site.animate().translationY(0f).alpha(1f).setInterpolator(soft).setDuration(300).start()
+    }
+
+    private fun copyLink() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link", tab.url))
+        toast("Link copied")
+    }
+
+    /** Expires this site's cookies and drops its local storage. */
+    private fun clearSite(url: String) {
+        val uri = Uri.parse(url)
+        val host = uri.host ?: return
+        val cookies = CookieManager.getInstance()
+        val domains = generateSequence(host) { it.substringAfter('.', "").takeIf { rest -> rest.contains('.') } }.toList()
+        cookies.getCookie(url)?.split(';')?.forEach { pair ->
+            val name = pair.substringBefore('=').trim()
+            val gone = "$name=; Max-Age=0; Path=/; Secure"
+            cookies.setCookie(url, gone)
+            domains.forEach { cookies.setCookie(url, "$gone; Domain=$it") }
+        }
+        cookies.flush()
+        android.webkit.WebStorage.getInstance().deleteOrigin("${uri.scheme}://$host")
+        toast("Site data cleared")
     }
 
     private fun addShortcutSheet(shorts: MutableList<Link>) {
@@ -860,7 +1186,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         showSheet("Add shortcut") { box ->
             box.add(name, margin = 4)
             box.add(address, margin = 4)
-            box.add(button("Add", color(R.color.brand), color(R.color.page)) {
+            box.add(button("Add", color(R.color.brand), color(R.color.on_brand)) {
                 val url = address.text.toString().trim()
                 if (url.isEmpty()) {
                     toast("Enter a web address")
@@ -957,6 +1283,8 @@ open class MainActivity : Activity(), PullButton.Listener {
         val web = tabs[index].web
         when {
             fullView != null -> exitFullScreen()
+            searchPage.visibility == View.VISIBLE -> hideSearch()
+            site.visibility == View.VISIBLE -> hideSite()
             sheet.visibility == View.VISIBLE -> hideSheet()
             open > 0f -> settle(false)
             web != null && web.canGoBack() -> web.goBack()
@@ -988,7 +1316,7 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     private companion object {
         const val FILE_REQUEST = 1
-        val SIDE_DEFAULTS = listOf("data", "back", "forward", "downloads")
-        val QUICK_DEFAULTS = listOf("newtab", "reload", "home", "bookmark", "share", "find")
+        val SIDE_DEFAULTS = listOf("reload", "back", "downloads", "newtab")
+        val QUICK_DEFAULTS = listOf("closetab", "home", "forward", "bookmark", "share", "find")
     }
 }

@@ -119,8 +119,8 @@ class Downloads(private val activity: Activity, private val isPrivate: Boolean) 
             val on = i == filter
             val tab = context.button(
                 "${items.count { group(it.state) == i }}\n$name",
-                context.color(if (on) R.color.brand else R.color.page),
-                context.color(if (on) R.color.page else R.color.ink)
+                context.color(if (on) R.color.brand else R.color.surface),
+                context.color(if (on) R.color.on_brand else R.color.ink)
             ) { filter = i; redraw() }
             tabs.add(tab, 0, -2, 1f, 3)
         }
@@ -129,7 +129,7 @@ class Downloads(private val activity: Activity, private val isPrivate: Boolean) 
         if (shown.isEmpty()) box.add(context.text("Nothing here.", 13f, context.color(R.color.mute)), margin = 12)
         shown.forEach { d ->
             val card = context.column()
-            card.background = context.rounded(context.color(R.color.page), 16)
+            card.background = context.rounded(context.color(R.color.surface), 16)
             card.setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(6))
             card.add(context.text(d.name, 14f, bold = true))
             val line = context.text(describe(d), 12f, context.color(R.color.mute))

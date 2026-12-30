@@ -39,8 +39,21 @@ private fun MainActivity.entry(box: LinearLayout, title: String, detail: String,
     box.add(view, margin = 3)
 }
 
-private fun MainActivity.switch(box: LinearLayout, title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) =
-    entry(box, "$title · ${if (on) "On" else "Off"}", detail) { change(!on) }
+private fun MainActivity.switch(box: LinearLayout, title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) {
+    val line = row()
+    line.setPadding(dp(14), dp(10), dp(12), dp(10))
+    line.minimumHeight = dp(56)
+    val words = column()
+    words.add(text(title, 14f, bold = true))
+    if (detail.isNotEmpty()) words.add(text(detail, 12f, color(R.color.mute)))
+    line.add(words, 0, -2, 1f)
+    val toggle = Toggle(this, on, flipped == title)
+    if (flipped == title) flipped = ""
+    line.add(toggle, dp(46), dp(28))
+    tappable(line, color(R.color.surface), 16) { flipped = title; change(!on) }
+    line.contentDescription = "$title, ${if (on) "on" else "off"}"
+    box.add(line, margin = 3)
+}
 
 private fun MainActivity.pick(title: String, names: List<String>, current: Int, chosen: (Int) -> Unit) {
     AlertDialog.Builder(this)
@@ -119,7 +132,7 @@ private fun MainActivity.makeDefault() {
     }.onFailure { toast("Choose Browsier in your phone's default apps settings") }
 }
 
-private fun MainActivity.permissionSheet() {
+fun MainActivity.permissionSheet() {
     showSheet("Site permissions") { box ->
         val keys = store.permissionKeys()
         if (keys.isEmpty()) box.add(text("No site has asked yet.", 13f, color(R.color.mute)), margin = 8)
@@ -215,7 +228,7 @@ fun MainActivity.librarySheet() {
         val pages = store.links("library")
         val bytes = libraryDir().listFiles()?.sumOf { it.length() } ?: 0L
         box.add(text("${pages.size} ${if (pages.size == 1) "page" else "pages"} · ${String.format(Locale.US, "%.1f MB", bytes / 1048576.0)}. Hold a page to delete it.", 12f, color(R.color.mute)), margin = 4)
-        if (pages.isEmpty()) box.add(text("Use \"Save offline\" in the menu to keep a page here.", 13f, color(R.color.mute)), margin = 8)
+        if (pages.isEmpty()) box.add(text("Use \"Save page\" in the menu to keep a page here.", 13f, color(R.color.mute)), margin = 8)
         pages.forEach { page ->
             val view = button(page.title) { hideSheet(); load(page.url) }
             view.gravity = Gravity.START or Gravity.CENTER_VERTICAL
