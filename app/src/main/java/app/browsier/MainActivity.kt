@@ -44,6 +44,11 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Toast
+import android.view.HapticFeedbackConstants
+import android.view.WindowManager
+import android.webkit.WebStorage
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
 import app.browsier.features.AdBlocker
 import app.browsier.features.PageScripts
 import app.browsier.features.ReaderMode
@@ -61,6 +66,15 @@ class Tab(var title: String = "", var url: String = "") {
 open class MainActivity : Activity(), PullButton.Listener {
     open val isPrivate: Boolean get() = false
     internal lateinit var store: Store
+    /** Settings that belong to the whole app, not to one entrance. */
+    internal lateinit var meter: Store
+    internal lateinit var entrances: Entrances
+    private var entrance = Entrance(Entrance.MAIN, "Main")
+    private var lockPage: PinPad? = null
+    private var lockRequired = false
+    private var door: LinearLayout? = null
+    private lateinit var doorText: android.widget.TextView
+    private var armed = false
     internal lateinit var downloads: Downloads
     internal lateinit var adBlocker: AdBlocker
     private lateinit var permissions: SitePermissions
@@ -81,6 +95,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     private lateinit var root: FrameLayout
     private lateinit var bar: LinearLayout
     private lateinit var pull: PullButton
+    private lateinit var handle: View
     private lateinit var leftNames: LinearLayout
     private lateinit var rightNames: LinearLayout
     private var sheetTitle = ""
@@ -111,7 +126,14 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = Store(this, isPrivate)
+        entrances = Entrances(applicationContext)
+        if (!isPrivate) {
+            if (!started) entrances.startUp()
+            started = true
+            entrance = entrances.current
+        }
+        meter = Store(this, isPrivate)
+        store = Store(this, isPrivate, entrance.prefsName)
         downloads = Downloads(this, isPrivate)
         adBlocker = AdBlocker(applicationContext)
         permissions = SitePermissions(this, store)
@@ -122,7 +144,9 @@ open class MainActivity : Activity(), PullButton.Listener {
         index = store.currentTab.coerceIn(0, tabs.lastIndex)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         buildLayout()
+        secureWindow()
         show()
+        if (entrance.locked) lock()
         if (savedInstanceState == null) openFrom(intent)
         downloads.listener = { if (downloadsOpen && !downloads.refresh()) downloadSheet() }
         refreshAdListsIfDue()
@@ -131,7 +155,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     /** Filter lists are a few MB, so they refresh by themselves only on unmetered networks. */
     private fun refreshAdListsIfDue() {
         if (isPrivate || !adBlocker.enabled) return
-        if (System.currentTimeMillis() - store.long("adblock_updated") < 7 * 24 * 3600_000L) return
+        if (System.currentTimeMillis() - meter.long("adblock_updated") < 7 * 24 * 3600_000L) return
         if ((getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered) return
         updateAdBlocker(false)
     }
@@ -139,7 +163,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     internal fun updateAdBlocker(announce: Boolean) {
         if (announce) toast("Updating filter lists…")
         adBlocker.update { ok ->
-            if (ok) store.setLong("adblock_updated", System.currentTimeMillis())
+            if (ok) meter.setLong("adblock_updated", System.currentTimeMillis())
             if (announce) toast(if (ok) "Filter lists updated" else "Could not update the lists")
         }
     }
@@ -156,6 +180,11 @@ open class MainActivity : Activity(), PullButton.Listener {
     private fun openFrom(intent: Intent?) {
         val data = intent?.data ?: return
         if (intent.action != Intent.ACTION_VIEW || data.scheme !in listOf("http", "https")) return
+        if (lockPage != null) {
+            val needed = lockRequired
+            closeLock()
+            if (needed) goMain()
+        }
         hideSheet()
         hideSearch()
         hideSite()
@@ -210,8 +239,8 @@ open class MainActivity : Activity(), PullButton.Listener {
         }
         pull = PullButton(this, this)
         pull.background = rounded((color(R.color.slate) and 0x00FFFFFF) or 0x2E000000, 20)
-        val handle = View(this)
-        handle.background = rounded(color(R.color.brand), 3)
+        handle = View(this)
+        handle.background = rounded(Entrance.COLORS[entrance.color], 3)
         pull.add(handle, dp(30), dp(3))
         val label = text("Search or type URL", 11f, color(R.color.capink), true)
         label.maxLines = 1
@@ -332,7 +361,49 @@ open class MainActivity : Activity(), PullButton.Listener {
         }
     }
 
-    override fun onRelease(open: Boolean) = settle(open)
+    override fun onRelease(open: Boolean) {
+        closeDoor()
+        settle(open)
+    }
+
+    override fun onFar(y: Float) {
+        if (isPrivate) return
+        val half = resources.displayMetrics.heightPixels / 2f
+        val progress = ((half * 1.3f - y) / (half * 0.3f)).coerceIn(0f, 1f)
+        if (door == null && progress == 0f) return
+        val view = door ?: column().also {
+            it.gravity = Gravity.CENTER
+            it.background = rounded((color(R.color.page) and 0x00FFFFFF) or 0xF2000000.toInt(), 28)
+            it.elevation = dp(16).toFloat()
+            it.add(glyph(R.drawable.ic_win, color(R.color.tint)), dp(56), dp(56))
+            doorText = text("", 17f, bold = true)
+            it.add(doorText, -2, -2, 0f, 12)
+            root.addView(it, FrameLayout.LayoutParams(-1, resources.displayMetrics.heightPixels / 3).apply { setMargins(dp(12), dp(12), dp(12), 0) })
+            door = it
+        }
+        val now = y < half
+        if (now && !armed) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        armed = now
+        doorText.text = if (now) "Release for a new entrance" else "Keep pulling"
+        view.alpha = progress
+        val scale = if (now) 1f else 0.8f + 0.15f * progress
+        view.animate().scaleX(scale).scaleY(scale).setInterpolator(OvershootInterpolator(2.5f)).setDuration(220).start()
+    }
+
+    private fun closeDoor() {
+        door?.let { root.removeView(it) }
+        door = null
+        armed = false
+    }
+
+    override fun onEnter(): Boolean {
+        val enter = armed
+        closeDoor()
+        if (!enter) return false
+        settle(false)
+        newEntrance()
+        return true
+    }
 
     override fun onSwitch(direction: Int) {
         val target = index + direction
@@ -502,10 +573,11 @@ open class MainActivity : Activity(), PullButton.Listener {
         )
         if (slots.indices.none { slotId(it) == "downloads" }) saved += Item(R.drawable.ic_down, "Downloads") { downloadSheet() }
         val browser = mutableListOf<Item>()
-        if (!isPrivate && Build.VERSION.SDK_INT >= 28) browser += Item(R.drawable.ic_mask, "Private") { openPrivate() }
+        if (!isPrivate) browser += Item(R.drawable.ic_mask, "Private") { openPrivate() }
         browser += Item(R.drawable.ic_addon, "Add-ons") { addOnSheet() }
         browser += Item(R.drawable.ic_data, "Data") { dataSheet() }
         if (!isPrivate) browser += Item(R.drawable.ic_gear, "Settings") { settingsSheet() }
+        if (!isPrivate) browser += Item(R.drawable.ic_win, "Entrances") { entranceSheet() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
@@ -533,7 +605,7 @@ open class MainActivity : Activity(), PullButton.Listener {
             }
             card.gravity = Gravity.TOP or Gravity.START
             card.maxLines = 4
-            if (i == index) card.background = rounded(color(R.color.page), 20, color(R.color.brand))
+            if (i == index) card.background = rounded(color(R.color.page), 20, Entrance.COLORS[entrance.color])
             strip.add(card, dp(120), -1, 0f, 4)
         }
         val plus = button("+") { settle(false); newTab() }
@@ -550,7 +622,15 @@ open class MainActivity : Activity(), PullButton.Listener {
     // region tabs and pages
 
     private fun openPrivate() {
-        startActivity(Intent(this, PrivateActivity::class.java))
+        if (!Entrances.supported()) {
+            // Older WebView: fall back to the separate private window.
+            if (Build.VERSION.SDK_INT >= 28) startActivity(Intent(this, PrivateActivity::class.java)) else needNewerWebView()
+            return
+        }
+        if (entrance.temporary) return toast("This entrance is already private")
+        switchEntrance(entrances.add("Private", Entrance.TEMPORARY))
+        burst()
+        toast("Private entrance")
     }
 
     private fun script(js: String) {
@@ -564,7 +644,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         load("https://translate.google.com/translate?sl=auto&tl=$language&u=" + Uri.encode(tab.url))
     }
 
-    private fun isSaved(url: String) = url.startsWith(Uri.fromFile(libraryDir()).toString())
+    private fun isSaved(url: String) = url.startsWith(Uri.fromFile(libraryDir()).toString().trimEnd('/') + "/")
 
     /** Saved pages may read their own file but never run scripts. */
     private fun prepare(web: WebView, url: String) {
@@ -572,7 +652,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         web.settings.allowFileAccess = saved
         web.settings.javaScriptEnabled = !saved && store.flag("js", true)
         web.settings.textZoom = store.number("zoom", 100)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, !store.flag("block3p", true))
+        cookies().setAcceptThirdPartyCookies(web, entrance.kind != Entrance.IDENTITY && !store.flag("block3p", true))
     }
 
     internal fun applySettings() {
@@ -624,11 +704,11 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     private fun day() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
-    private fun today() = store.dataFor(day())
+    private fun today() = meter.dataFor(day())
 
     private fun countData() {
         val now = traffic()
-        if (now > lastBytes) store.setData(day(), today() + (now - lastBytes))
+        if (now > lastBytes) meter.setData(day(), today() + (now - lastBytes))
         lastBytes = now
     }
 
@@ -723,6 +803,225 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     // endregion
 
+    // region entrances
+
+    internal fun currentEntrance() = entrance
+
+    internal fun cookies(): CookieManager =
+        entrance.profile?.let { ProfileStore.getInstance().getOrCreateProfile(it).cookieManager } ?: CookieManager.getInstance()
+
+    internal fun webStorage(): WebStorage =
+        entrance.profile?.let { ProfileStore.getInstance().getOrCreateProfile(it).webStorage } ?: WebStorage.getInstance()
+
+    internal fun clearCache() {
+        val web = WebView(this)
+        entrance.profile?.let { WebViewCompat.setProfile(web, it) }
+        web.clearCache(true)
+        web.destroy()
+    }
+
+    /** An identity entrance hides the phone model and that this is a WebView. */
+    private fun userAgent(): String {
+        val normal = WebSettings.getDefaultUserAgent(this)
+        if (entrance.kind != Entrance.IDENTITY) return normal
+        val version = Regex("Chrome/(\\d+)").find(normal)?.groupValues?.get(1) ?: return normal
+        return "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$version.0.0.0 Mobile Safari/537.36"
+    }
+
+    private fun secureWindow() {
+        if (isPrivate) return
+        if (entrance.temporary || entrance.locked) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun closeTabs() {
+        exitFullScreen()
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        tabs.forEach { destroy(it) }
+        tabs.clear()
+    }
+
+    /** Saves this entrance's tabs, then loads the other one. A temporary one is erased on the way out. */
+    private fun switchEntrance(target: Entrance) {
+        val old = entrance
+        hideSheet()
+        hideSearch()
+        hideSite()
+        settle(false)
+        store.save("tabs", tabs.map { Link(it.title, it.url) })
+        store.currentTab = index
+        cookies().flush()
+        closeTabs()
+        entrance = target
+        entrances.currentId = target.id
+        if (old.temporary && old.id != target.id) entrances.remove(old)
+        loadEntrance()
+    }
+
+    /** Back to Main, behind its own lock if it has one. */
+    private fun goMain() {
+        switchEntrance(entrances.list.first())
+        if (entrance.locked) lock()
+    }
+
+    private fun loadEntrance() {
+        store = Store(this, isPrivate, entrance.prefsName)
+        permissions = SitePermissions(this, store)
+        upgraded = ""
+        store.links("tabs").forEach { tabs += Tab(it.title, it.url) }
+        if (tabs.isEmpty()) tabs += Tab()
+        index = store.currentTab.coerceIn(0, tabs.lastIndex)
+        secureWindow()
+        accent()
+        show()
+    }
+
+    private fun accent() {
+        handle.background = rounded(Entrance.COLORS[entrance.color], 3)
+    }
+
+    /** The new entrance springs out of the bar. */
+    private fun burst() {
+        pageHost.translationY = dp(80).toFloat()
+        pageHost.scaleX = 0.82f
+        pageHost.scaleY = 0.82f
+        pageHost.alpha = 0f
+        pageHost.animate().translationY(0f).scaleX(1f).scaleY(1f).alpha(1f)
+            .setInterpolator(OvershootInterpolator(1.8f)).setDuration(620).start()
+        bar.translationY = dp(14).toFloat()
+        bar.animate().translationY(0f).setInterpolator(OvershootInterpolator(3f)).setDuration(620).start()
+    }
+
+    internal fun newEntrance() {
+        if (!Entrances.supported()) return needNewerWebView()
+        val made = entrances.add(entrances.nextName())
+        switchEntrance(made)
+        burst()
+        editEntrance(made, true)
+    }
+
+    internal fun openEntrance(target: Entrance) {
+        if (target.id == entrance.id) return hideSheet()
+        unlocked(target) {
+            switchEntrance(target)
+            burst()
+        }
+    }
+
+    /** Name, colour, type or lock changed. Pages must reload when the type did. */
+    internal fun entranceChanged(e: Entrance, reload: Boolean) {
+        if (e.id != entrance.id) return
+        secureWindow()
+        accent()
+        if (reload) {
+            tabs.forEach { destroy(it) }
+            show()
+        } else if (tab.url.isEmpty()) drawHome()
+    }
+
+    internal fun eraseEntrance(e: Entrance) {
+        if (e.id == entrance.id) {
+            closeTabs()
+            entrances.erase(e)
+            loadEntrance()
+        } else entrances.erase(e)
+        toast("All data erased")
+    }
+
+    internal fun deleteEntrance(e: Entrance) {
+        if (e.main) return
+        val here = e.id == entrance.id
+        if (here) {
+            closeTabs()
+            entrances.remove(e)
+            hideSheet()
+            entrance = entrances.list.first()
+            loadEntrance()
+            if (entrance.locked) lock()
+        } else {
+            entrances.remove(e)
+            entranceSheet()
+        }
+        if (tab.url.isEmpty()) drawHome()
+        toast("Entrance deleted")
+    }
+
+    // endregion
+
+    // region PIN lock
+
+    private fun closeLock() {
+        lockPage?.let { root.removeView(it) }
+        lockPage = null
+        lockRequired = false
+        tabs.forEach { it.web?.onResume() }
+    }
+
+    private fun showLock(title: String, cancel: String, onCancel: () -> Unit, onEntry: (String) -> Boolean) {
+        lockPage?.let { root.removeView(it) }
+        hideSearch()
+        val pad = PinPad(this, title, cancel, onCancel, onEntry)
+        root.addView(pad, FrameLayout.LayoutParams(-1, -1))
+        lockPage = pad
+    }
+
+    /** Covers the current entrance until its PIN is typed; the only other way out is Main. */
+    private fun lock() {
+        hideSheet()
+        hideSite()
+        settle(false)
+        tabs.forEach { it.web?.onPause() }
+        val main = entrances.list.first()
+        val label = if (entrance.main) "Close Browsier" else "Go to ${main.name}"
+        showLock("${entrance.name} is locked", label, {
+            if (entrance.main) moveTaskToBack(true) else {
+                closeLock()
+                goMain()
+            }
+        }) { pin ->
+            val right = entrance.opens(pin)
+            if (right) closeLock()
+            right
+        }
+        lockRequired = true
+    }
+
+    /** Runs the action straight away, or after the right PIN for that entrance. */
+    internal fun unlocked(e: Entrance, action: () -> Unit) {
+        if (!e.locked || e.id == entrance.id) return action()
+        askPin(e, action)
+    }
+
+    internal fun askPin(e: Entrance, action: () -> Unit) {
+        showLock("Enter the PIN for ${e.name}", "Cancel", { closeLock() }) { pin ->
+            val right = e.opens(pin)
+            if (right) {
+                closeLock()
+                action()
+            }
+            right
+        }
+    }
+
+    internal fun choosePin(done: (String) -> Unit) {
+        showLock("Choose a 4 digit PIN", "Cancel", { closeLock() }) { first ->
+            showLock("Enter it again", "Cancel", { closeLock() }) { second ->
+                closeLock()
+                if (first == second) done(first) else toast("PINs did not match")
+                true
+            }
+            true
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && entrance.locked) lock()
+    }
+
+    // endregion
+
     private fun switchTo(target: Int, direction: Int) {
         index = target
         show()
@@ -795,6 +1094,8 @@ open class MainActivity : Activity(), PullButton.Listener {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWeb(t: Tab): WebView {
         val web = WebView(this)
+        entrance.profile?.let { WebViewCompat.setProfile(web, it) }
+        if (entrance.kind == Entrance.IDENTITY) web.settings.userAgentString = userAgent()
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -851,7 +1152,7 @@ open class MainActivity : Activity(), PullButton.Listener {
                 t.loading = false
                 if (!isSaved(url)) {
                     t.title = view.title ?: url
-                    store.addHistory(Link(t.title, url))
+                    if (!entrance.temporary) store.addHistory(Link(t.title, url))
                     if (store.flag("cookies", false)) view.evaluateJavascript(PageScripts.COOKIE_REJECT, null)
                 }
                 if (t === tabs.getOrNull(index)) updateBar()
@@ -892,7 +1193,7 @@ open class MainActivity : Activity(), PullButton.Listener {
             override fun onHideCustomView() = exitFullScreen()
         }
         web.setDownloadListener { url, userAgent, disposition, mime, _ ->
-            downloads.start(url, userAgent, CookieManager.getInstance().getCookie(url), disposition, mime)
+            downloads.start(url, userAgent, cookies().getCookie(url), disposition, mime)
         }
         t.web = web
         pageHost.addView(web, FrameLayout.LayoutParams(-1, -1))
@@ -926,17 +1227,31 @@ open class MainActivity : Activity(), PullButton.Listener {
     private fun drawHome() {
         val box = column()
         box.setPadding(dp(12), dp(20), dp(12), dp(20))
-        box.add(text(if (isPrivate) "Private window" else "Browsier", 26f, bold = true), margin = 4)
+        box.add(text(if (isPrivate) "Private window" else if (entrance.temporary) "Private" else "Browsier", 26f, bold = true), margin = 4)
         if (isPrivate) {
             box.add(text("History, cookies and tabs from this window are erased when you close it. Sites and your network can still see you. Downloaded files stay.", 13f, color(R.color.mute)), margin = 6)
             box.add(button("Close private window") { finish() }, margin = 6)
         } else {
+            if (entrance.temporary) {
+                box.add(text("Nothing here is kept. This entrance disappears when you leave it. Downloaded files stay.", 13f, color(R.color.mute)), margin = 6)
+                box.add(button("Leave private entrance") { goMain() }, margin = 6)
+            }
+            if (entrances.list.size > 1) {
+                val chip = button("${entrance.name} · Switch") { entranceSheet() }
+                chip.compoundDrawablePadding = dp(8)
+                val mark = android.graphics.drawable.GradientDrawable()
+                mark.shape = android.graphics.drawable.GradientDrawable.OVAL
+                mark.setColor(Entrance.COLORS[entrance.color])
+                mark.setBounds(0, 0, dp(12), dp(12))
+                chip.setCompoundDrawables(mark, null, null, null)
+                box.add(chip, -2, -2, 0f, 6)
+            }
             val pins = card()
             val line = row()
             line.add(cell(R.drawable.ic_book, "Library") { librarySheet() }, 0, dp(64), 1f)
             line.add(cell(R.drawable.ic_addon, "Add-ons") { addOnSheet() }, 0, dp(64), 1f)
             line.add(cell(R.drawable.ic_data, "Data") { dataSheet() }, 0, dp(64), 1f)
-            if (Build.VERSION.SDK_INT >= 28) line.add(cell(R.drawable.ic_mask, "Private") { openPrivate() }, 0, dp(64), 1f)
+            line.add(cell(R.drawable.ic_win, "Entrances") { entranceSheet() }, 0, dp(64), 1f)
             pins.add(line)
             box.add(pins, margin = 6)
         }
@@ -1019,7 +1334,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         scrim.alpha = 0f
     }
 
-    private fun input(hint: String): EditText = EditText(this).apply {
+    internal fun input(hint: String): EditText = EditText(this).apply {
         this.hint = hint
         setSingleLine()
         setTextColor(color(R.color.ink))
@@ -1167,7 +1482,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     private fun clearSite(url: String) {
         val uri = Uri.parse(url)
         val host = uri.host ?: return
-        val cookies = CookieManager.getInstance()
+        val cookies = cookies()
         val domains = generateSequence(host) { it.substringAfter('.', "").takeIf { rest -> rest.contains('.') } }.toList()
         cookies.getCookie(url)?.split(';')?.forEach { pair ->
             val name = pair.substringBefore('=').trim()
@@ -1176,7 +1491,7 @@ open class MainActivity : Activity(), PullButton.Listener {
             domains.forEach { cookies.setCookie(url, "$gone; Domain=$it") }
         }
         cookies.flush()
-        android.webkit.WebStorage.getInstance().deleteOrigin("${uri.scheme}://$host")
+        webStorage().deleteOrigin("${uri.scheme}://$host")
         toast("Site data cleared")
     }
 
@@ -1269,7 +1584,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     private fun toggleDesktop() {
         val web = tab.web ?: return toast("Open a page first")
         tab.desktop = !tab.desktop
-        val mobile = WebSettings.getDefaultUserAgent(this)
+        val mobile = userAgent()
         web.settings.userAgentString =
             if (tab.desktop) mobile.replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)").replace("Mobile ", "")
             else mobile
@@ -1282,6 +1597,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     override fun onBackPressed() {
         val web = tabs[index].web
         when {
+            lockPage != null -> if (lockRequired) moveTaskToBack(true) else closeLock()
             fullView != null -> exitFullScreen()
             searchPage.visibility == View.VISIBLE -> hideSearch()
             site.visibility == View.VISIBLE -> hideSite()
@@ -1305,7 +1621,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         countData()
         store.save("tabs", tabs.map { Link(it.title, it.url) })
         store.currentTab = index
-        CookieManager.getInstance().flush()
+        cookies().flush()
     }
 
     override fun onDestroy() {
@@ -1315,6 +1631,8 @@ open class MainActivity : Activity(), PullButton.Listener {
     }
 
     private companion object {
+        /** True once entrances were tidied in this run of the app. */
+        private var started = false
         const val FILE_REQUEST = 1
         val SIDE_DEFAULTS = listOf("reload", "back", "downloads", "newtab")
         val QUICK_DEFAULTS = listOf("closetab", "home", "forward", "bookmark", "share", "find")

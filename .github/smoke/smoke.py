@@ -132,8 +132,37 @@ menu("Settings"); shot("09-settings"); check("settings open", "Search engine"); 
 menu("Home"); tap("Add-ons"); shot("10-addons"); check("add-ons open", "Ad blocker")
 tap("Update filter lists now", 45); tap("Ad blocker"); tap("Ad blocker"); shot("11-lists"); back()
 
-tap("Private", 6); check("private window opens", "Private window"); open_url_done = True
-tap("Close private window", 3); check("back to normal", "Library")
+def button(label, wait=2):
+    """Taps a sheet button, scrolling down to it if needed."""
+    if not find(label):
+        size = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]
+        w, h = int(size[0]), int(size[1])
+        adb("shell", "input", "swipe", str(w // 2), str(h * 4 // 5), str(w // 2), str(h // 2), "300")
+        time.sleep(1)
+    return tap(label, wait)
+
+tap("Private", 6)
+if find("Private window"):
+    print("NOTE this WebView has no profiles: entrances are not tested")
+    tap("Close private window", 3)
+else:
+    shot("12a-private"); check("private entrance opens", "Leave private entrance")
+    tap("Leave private entrance", 3)
+    check("back to normal", "Library")
+
+    # drag the bar past the middle of the screen
+    at = find("Pull up for tabs")
+    size = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]
+    adb("shell", "input", "swipe", str(at[0]), str(at[1]), str(at[0]), str(int(size[1]) // 4), "500")
+    time.sleep(4)
+    shot("12b-new-entrance"); check("drag opens a new entrance", "Your new entrance")
+    button("Done")
+    shot("12c-entrance-home"); check("entrance chip shows", "Switch")
+    tap("Switch", 3); shot("12d-entrances"); check("entrance list", "New entrance")
+    tap("Edit", 2); back()
+    tap("Switch", 3); tap("Open", 4)
+    check("back in Main", "Library")
+check("back to normal", "Library")
 tap("Data"); shot("12-data"); check("data meter", "Data used"); back()
 
 log = adb("logcat", "-d")

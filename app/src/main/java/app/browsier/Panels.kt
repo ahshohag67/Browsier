@@ -7,9 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
-import android.webkit.CookieManager
-import android.webkit.WebStorage
-import android.webkit.WebView
 import android.widget.LinearLayout
 import java.io.File
 import java.text.DateFormat
@@ -155,11 +152,11 @@ private fun MainActivity.clearData() {
         .setPositiveButton("Clear") { _, _ ->
             if (chosen[0]) store.save("history", emptyList())
             if (chosen[1]) {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
-                WebStorage.getInstance().deleteAllData()
+                cookies().removeAllCookies(null)
+                cookies().flush()
+                webStorage().deleteAllData()
             }
-            if (chosen[2]) WebView(this).apply { clearCache(true); destroy() }
+            if (chosen[2]) clearCache()
             if (chosen[3]) downloads.clearList()
             if (chosen[4]) store.permissionKeys().forEach { store.forgetPermission(it) }
             toast("Cleared")
@@ -178,7 +175,7 @@ fun MainActivity.addOnSheet() {
             addOnSheet()
         }
         if (adBlocker.enabled) {
-            val updated = store.long("adblock_updated")
+            val updated = meter.long("adblock_updated")
             val last = if (updated == 0L) "Never updated. Downloads several MB." else "Updated ${DateFormat.getDateInstance().format(Date(updated))}"
             entry(box, "Update filter lists now", last) { updateAdBlocker(true) }
             entry(box, "Filter lists", "Choose which open lists to use") { filterLists() }
@@ -204,7 +201,7 @@ private fun MainActivity.filterLists() {
         .show()
 }
 
-fun MainActivity.libraryDir() = File(filesDir, "library").apply { mkdirs() }
+fun MainActivity.libraryDir() = entrances.libraryDir(currentEntrance())
 
 /** Keeps a copy of the current page that opens without internet. */
 fun MainActivity.saveOffline() {

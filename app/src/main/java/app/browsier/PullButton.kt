@@ -10,7 +10,8 @@ import android.widget.LinearLayout
 import kotlin.math.abs
 
 /**
- * The middle button. Tap: search. Hold: site menu. Drag up: tabs and menu.
+ * The middle button. Tap: search. Hold: site menu. Drag up: tabs and menu; drag past the
+ * middle of the screen and let go: a new entrance.
  * Push sideways: change tab. After a hold, sliding never opens search.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
@@ -22,6 +23,8 @@ class PullButton(context: Context, private val listener: Listener) : LinearLayou
         fun onHold()
         fun onHoldEnd()
         fun onDrag(open: Float)
+        fun onFar(y: Float)
+        fun onEnter(): Boolean
         fun onSlide(dx: Float)
         fun onRelease(open: Boolean)
         fun onSwitch(direction: Int)
@@ -72,7 +75,10 @@ class PullButton(context: Context, private val listener: Listener) : LinearLayou
                     removeCallbacks(hold)
                     if (held) listener.onHoldEnd()
                 }
-                if (axis == 2) listener.onDrag((downOpen - dy / listener.travel()).coerceIn(0f, 1f))
+                if (axis == 2) {
+                    listener.onDrag((downOpen - dy / listener.travel()).coerceIn(0f, 1f))
+                    if (downOpen == 0f) listener.onFar(event.rawY)
+                }
                 if (axis == 1 && downOpen == 0f) listener.onSlide(dx)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -82,6 +88,7 @@ class PullButton(context: Context, private val listener: Listener) : LinearLayou
                 val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
                 when {
                     axis == 0 && !cancelled && !held -> performClick()
+                    axis == 2 && !cancelled && downOpen == 0f && listener.onEnter() -> Unit
                     axis == 2 -> {
                         val fast = abs(dy) / (event.eventTime - downTime).coerceAtLeast(1L) > 0.4f * resources.displayMetrics.density
                         listener.onRelease(if (fast) dy < 0 else listener.openness() > 0.45f)

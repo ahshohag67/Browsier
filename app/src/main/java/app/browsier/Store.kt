@@ -8,8 +8,8 @@ import org.json.JSONObject
 data class Link(val title: String, val url: String)
 
 /** Small on-device lists and settings. A private window reads them but never writes. */
-class Store(context: Context, private val readOnly: Boolean = false) {
-    private val prefs = context.getSharedPreferences("browsier", Context.MODE_PRIVATE)
+class Store(context: Context, private val readOnly: Boolean = false, name: String = "browsier") {
+    private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     private fun edit(change: SharedPreferences.Editor.() -> Unit) {
         if (!readOnly) prefs.edit().apply(change).apply()

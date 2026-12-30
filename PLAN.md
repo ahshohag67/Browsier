@@ -40,11 +40,15 @@ Tick a box only after it works on a real phone.
 ## Rule for anyone (person or AI) continuing this
 Work in small steps, keep the build green, update this file after each step.
 
-## Current state (2026-12-30, version 0.4)
-- Branch `v1`. Stage 1 of the new design is in the app: bar and gestures, search, site menu, grouped menu,
-  switches, new colours and icons. Features from 0.3 are unchanged. Not yet tested on a phone.
+## Current state (2026-12-30, version 0.5)
+- Branch `v1`. New design (bar, gestures, search, site menu, grouped menu) and entrances are in the app.
+  Not yet tested on a phone.
+- Entrances (`Entrances.kt`, `EntranceScreens.kt`): own WebView profile, tabs, history, bookmarks, settings,
+  buttons and saved pages. Types: Normal, Temporary (replaces Private), New identity (generic user agent,
+  third-party cookies always blocked; IP address unchanged). PIN lock (screen lock only, not encryption).
+  Needs a WebView with multi-profile support (`androidx.webkit`); older ones keep the separate private window.
+- Shared by all entrances: download list and files, ad blocker, data meter.
 - Font is the system sans (the preview's Manrope is not bundled).
-- Code: `app/src/main/java/app/browsier/`, modules in `features/`. No external libraries.
 
 ## Who writes what
 Gemini writes self-contained modules in `app/src/main/java/app/browsier/features/` (package `app.browsier.features`).
@@ -59,8 +63,7 @@ Claude wires them into MainActivity and owns every file outside `features/`. Tas
 
 ## Remaining work
 - Stage 2: home page settings (fully customisable home), theme choice, MISTPIER blog (off until a link is given).
-- Stage 3: entrances (separate cookies, history and data per entrance, lock, edit, delete with confirmation,
-  door animation; private is an entrance), saved passwords in the main entrance.
+- Saved passwords kept in Main and offered in other entrances.
 - Then: download manager upgrades, media detection and audio+video join, merging duplicate features.
 - Licence, release signing key, fixes from phone testing.
 
