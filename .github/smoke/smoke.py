@@ -31,10 +31,17 @@ def state(tag):
     top = [l.strip() for l in adb("shell", "dumpsys", "activity", "activities").splitlines() if "ResumedActivity" in l]
     print("STATE", tag, top[:1])
 
+def why():
+    state("failure, pid " + adb("shell", "pidof", "app.browsier").strip())
+    keep = re.compile(r"app\.browsier|Fatal signal|FATAL|backtrace|DEBUG  *:|has died|Force")
+    print("\n".join([l for l in adb("logcat", "-d").splitlines() if keep.search(l) and "uiautomator" not in l][-80:]))
+
 def check(name, label):
     ok = find(label) is not None
     print(("PASS " if ok else "FAIL ") + name)
     if not ok:
+        if not failures:
+            why()
         failures.append(name)
     return ok
 
@@ -85,6 +92,7 @@ def menu(label, wait=2):
 
 adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk", check=True)
 adb("shell", "pm", "grant", "app.browsier", "android.permission.POST_NOTIFICATIONS")
+adb("logcat", "-G", "16M")
 adb("logcat", "-c")
 adb("shell", "am", "start", "-W", "-n", "app.browsier/.MainActivity")
 time.sleep(8)
