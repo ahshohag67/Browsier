@@ -606,6 +606,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         tools += Item(R.drawable.ic_pdf, "Save as PDF") { saveAsPdf() }
         tools += Item(R.drawable.ic_shot, "Screenshot") { takeScreenshot() }
         tools += Item(R.drawable.ic_speak, "Read aloud") { toggleReadAloud() }
+        tools += Item(R.drawable.ic_mic, "Voice search") { voiceSearch() }
 
         val width = (resources.displayMetrics.widthPixels - dp(40)) / 4
         val list = column()
@@ -1410,6 +1411,7 @@ open class MainActivity : Activity(), PullButton.Listener {
             }
             EXPORT_BACKUP_REQUEST -> finishBackupExport(if (resultCode == RESULT_OK) data?.data else null)
             IMPORT_BACKUP_REQUEST -> finishBackupImport(if (resultCode == RESULT_OK) data?.data else null)
+            VOICE_REQUEST -> finishVoiceSearch(resultCode, data)
         }
     }
 

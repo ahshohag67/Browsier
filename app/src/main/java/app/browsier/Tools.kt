@@ -1,7 +1,9 @@
 package app.browsier
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -14,6 +16,7 @@ import android.os.Looper
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import android.view.PixelCopy
 import android.webkit.WebView
 import java.io.File
@@ -23,6 +26,7 @@ import java.util.Date
 import java.util.Locale
 
 internal const val SCREENSHOT_PERMISSION_REQUEST = 95
+internal const val VOICE_REQUEST = 96
 
 /** Tools that work on the page that is open right now. */
 fun MainActivity.saveAsPdf() {
@@ -149,4 +153,28 @@ private fun MainActivity.saveToPictures(name: String, bitmap: Bitmap): Boolean {
     val ok = FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     if (ok) MediaScannerConnection.scanFile(applicationContext, arrayOf(file.absolutePath), arrayOf("image/png"), null)
     return ok
+}
+
+fun MainActivity.voiceSearch() {
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_PROMPT, "Search or say a web address")
+    expectingExternal = true
+    try {
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, VOICE_REQUEST)
+    } catch (e: ActivityNotFoundException) {
+        expectingExternal = false
+        toast("No speech recognition app is available")
+    } catch (e: SecurityException) {
+        expectingExternal = false
+        toast("No speech recognition app is available")
+    }
+}
+
+internal fun MainActivity.finishVoiceSearch(resultCode: Int, data: Intent?) {
+    if (resultCode != android.app.Activity.RESULT_OK || data == null) return
+    val text = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+    if (text.isEmpty()) return
+    load(text)
 }
