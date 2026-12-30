@@ -89,6 +89,13 @@ fun MainActivity.settingsSheet() {
         }
         flag(browsing, "Autoplay", "Let media play without a tap", "autoplay", false)
         flag(browsing, "Block pop-ups", "Block windows that try to open without a tap", "popups", true)
+        val appLinks = store.string("app_links", "ask")
+        entry(browsing, "Open-app links", if (appLinks == "never") "Never" else "Ask") {
+            val options = listOf("ask", "never")
+            pick("Open-app links", listOf("Ask", "Never"), options.indexOf(appLinks)) {
+                store.setString("app_links", options[it]); redraw()
+            }
+        }
         flag(browsing, "JavaScript", "Turning it off breaks many sites", "js", true)
         val language = store.string("language", "")
         entry(browsing, "Translate to", LANGUAGES[language] ?: language) {

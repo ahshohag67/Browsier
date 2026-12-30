@@ -1188,14 +1188,7 @@ open class MainActivity : Activity(), PullButton.Listener {
                     return true
                 }
                 if (uri.scheme == "http" || uri.scheme == "https") return false
-                // Only hand a few harmless kinds of link to other apps, and only after a tap.
-                if (request.hasGesture() && uri.scheme in listOf("mailto", "tel", "sms", "market")) {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (e: ActivityNotFoundException) {
-                        toast("No app can open this link")
-                    }
-                }
+                handleAppLink(uri, request.hasGesture())
                 return true
             }
 
@@ -1564,6 +1557,50 @@ open class MainActivity : Activity(), PullButton.Listener {
         site.animate().translationY(0f).alpha(1f).setInterpolator(soft).setDuration(300).start()
     }
 
+    /** Non-web links leave Browsier only after a tap and, by default, after the user agrees. */
+    private fun handleAppLink(uri: Uri, hasGesture: Boolean) {
+        if (!hasGesture) return
+        val scheme = uri.scheme?.lowercase(Locale.US) ?: return
+        if (scheme in INTERNAL_SCHEMES) return
+        val intent = externalAppIntent(uri) ?: return
+        if (store.string("app_links", "ask") == "never") {
+            toast("App links are turned off")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Open in another app?")
+            .setMessage("This link opens outside Browsier:\n${uri.toString().take(160)}")
+            .setPositiveButton("Open") { _, _ -> launchAppIntent(intent) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun externalAppIntent(uri: Uri): Intent? {
+        val scheme = uri.scheme?.lowercase(Locale.US) ?: return null
+        if (scheme != "intent") {
+            return Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        return runCatching {
+            val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+            intent.component = null
+            intent.selector = null
+            intent.flags = 0
+            intent.addCategory(Intent.CATEGORY_BROWSABLE)
+            val dataScheme = intent.data?.scheme?.lowercase(Locale.US)
+            if (dataScheme == null || dataScheme in INTERNAL_SCHEMES) null else intent
+        }.getOrNull()
+    }
+
+    private fun launchAppIntent(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            toast("No app can open this link")
+        } catch (e: SecurityException) {
+            toast("No app can open this link")
+        }
+    }
+
     private fun copyLink() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link", tab.url))
@@ -1728,5 +1765,6 @@ open class MainActivity : Activity(), PullButton.Listener {
         const val FILE_REQUEST = 1
         val SIDE_DEFAULTS = listOf("reload", "back", "downloads", "newtab")
         val QUICK_DEFAULTS = listOf("closetab", "home", "forward", "bookmark", "share", "find")
+        val INTERNAL_SCHEMES = setOf("javascript", "file", "content", "data", "about", "blob", "view-source", "chrome")
     }
 }
