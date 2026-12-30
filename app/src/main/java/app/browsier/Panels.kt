@@ -2,18 +2,27 @@ package app.browsier
 
 import android.app.AlertDialog
 import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.LinearLayout
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /** Settings, add-ons, offline library and data clearing. */
+
+internal const val EXPORT_BACKUP_REQUEST = 93
+internal const val IMPORT_BACKUP_REQUEST = 94
+private const val BACKUP_FORMAT = 1
+private const val MAX_BACKUP_BYTES = 2 * 1024 * 1024
 
 val SEARCH_ENGINES = linkedMapOf(
     "DuckDuckGo" to "https://duckduckgo.com/?q=",
@@ -147,6 +156,14 @@ fun MainActivity.settingsSheet() {
             pick("Connections per file", counts.map { "$it" }, counts.indexOf(downloads.parts)) { downloads.parts = counts[it]; redraw() }
         }
 
+        val backup = category("Backup")
+        if (currentEntrance().temporary) {
+            backup.add(text("Backups are not available in temporary entrances.", 13f, color(R.color.mute)), margin = 6)
+        } else {
+            entry(backup, "Export backup", "Save settings and lists. The file is not encrypted.") { exportBackupDialog() }
+            entry(backup, "Import backup", "Restore settings and lists. The file is not encrypted.") { importBackupDialog() }
+        }
+
         val general = category("General")
         entry(general, "Default browser", "Open links from other apps in Browsier") { makeDefault() }
         entry(general, "About", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}") {
@@ -263,6 +280,154 @@ fun MainActivity.saveOffline() {
             toast("Saved to your library")
         }
     }
+}
+
+private fun backupJson(entries: Map<String, Any>): String {
+    val data = JSONObject()
+    entries.forEach { (key, value) -> data.put(key, value) }
+    return JSONObject()
+        .put("app", "Browsier")
+        .put("format", BACKUP_FORMAT)
+        .put("exported", System.currentTimeMillis())
+        .put("data", data)
+        .toString(2)
+}
+
+/** Validates every value's type so a bad file cannot break the entrance's preferences. */
+private fun parseBackup(raw: String): Map<String, Any>? {
+    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+    if (root.optString("app") != "Browsier" || root.optInt("format", 0) != BACKUP_FORMAT) return null
+    val data = root.optJSONObject("data") ?: return null
+    val out = linkedMapOf<String, Any>()
+    val keys = data.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        if (!Store.isBackupKey(key)) continue
+        val rawValue = data.opt(key)
+        val value: Any = when (Store.backupType(key)) {
+            "boolean" -> rawValue as? Boolean ?: return null
+            "int" -> {
+                val n = rawValue as? Number ?: return null
+                val d = n.toDouble()
+                if (d != Math.floor(d) || d < Int.MIN_VALUE.toDouble() || d > Int.MAX_VALUE.toDouble()) return null
+                n.toInt()
+            }
+            "long" -> {
+                val n = rawValue as? Number ?: return null
+                val d = n.toDouble()
+                if (d != Math.floor(d) || d < Long.MIN_VALUE.toDouble() || d > Long.MAX_VALUE.toDouble()) return null
+                n.toLong()
+            }
+            "string" -> rawValue as? String ?: return null
+            else -> continue
+        }
+        if (Store.isLinkBackupKey(key) && !Store.validLinkJson(value as String)) return null
+        out[key] = value
+    }
+    return out
+}
+
+fun MainActivity.exportBackupDialog() {
+    AlertDialog.Builder(this)
+        .setTitle("Export backup?")
+        .setMessage("The backup file is not encrypted. Anyone who can open it can read its contents.")
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("Choose file") { _, _ -> pickExportBackupFile() }
+        .show()
+}
+
+private fun MainActivity.pickExportBackupFile() {
+    val name = "browsier-backup-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.json"
+    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("application/json")
+        .putExtra(Intent.EXTRA_TITLE, name)
+    expectingExternal = true
+    try {
+        startActivityForResult(intent, EXPORT_BACKUP_REQUEST)
+    } catch (e: ActivityNotFoundException) {
+        expectingExternal = false
+        toast("No file manager can save this backup")
+    }
+}
+
+internal fun MainActivity.finishBackupExport(uri: Uri?) {
+    if (uri == null) return
+    val payload = runCatching { backupJson(store.backup()) }.getOrNull()
+    if (payload == null) return toast("Could not export backup")
+    Thread {
+        val ok = runCatching {
+            contentResolver.openOutputStream(uri)?.use { it.write(payload.toByteArray(Charsets.UTF_8)) } ?: error("No stream")
+        }.isSuccess
+        runOnUiThread { if (!isFinishing && !isDestroyed) toast(if (ok) "Backup exported" else "Could not export backup") }
+    }.start()
+}
+
+fun MainActivity.importBackupDialog() {
+    AlertDialog.Builder(this)
+        .setTitle("Import backup?")
+        .setMessage("Backup files are not encrypted. Only open a file you trust.\n\nSettings and lists in \"${currentEntrance().name}\" will be replaced. Open tabs, library files and site permissions stay as they are.")
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("Choose file") { _, _ -> pickImportBackupFile() }
+        .show()
+}
+
+private fun MainActivity.pickImportBackupFile() {
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("*/*")
+    expectingExternal = true
+    try {
+        startActivityForResult(intent, IMPORT_BACKUP_REQUEST)
+    } catch (e: ActivityNotFoundException) {
+        expectingExternal = false
+        toast("No file manager can open this backup")
+    }
+}
+
+internal fun MainActivity.finishBackupImport(uri: Uri?) {
+    if (uri == null) return
+    Thread {
+        val text = runCatching {
+            contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_BACKUP_BYTES) error("Backup is too large")
+                    out.write(buffer, 0, read)
+                }
+                out.toString("UTF-8")
+            } ?: error("No stream")
+        }.getOrNull()
+        val entries = text?.let { parseBackup(it) }
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (entries == null) {
+                AlertDialog.Builder(this)
+                    .setTitle("Could not import backup")
+                    .setMessage("This is not a valid Browsier backup file.")
+                    .setPositiveButton("OK", null)
+                    .show()
+            } else {
+                whenUnlockedHere {
+                    AlertDialog.Builder(this)
+                        .setTitle("Replace settings and lists?")
+                        .setMessage("Settings, bookmarks, history and other backed-up lists in \"${currentEntrance().name}\" will be replaced. Site permissions, open tabs and offline files are not changed.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Import") { _, _ ->
+                            store.restoreBackup(entries)
+                            toast("Backup imported")
+                            recreateWithTabs()
+                        }
+                        .show()
+                }
+            }
+        }
+    }.start()
 }
 
 fun MainActivity.librarySheet() {

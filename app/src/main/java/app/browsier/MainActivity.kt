@@ -75,6 +75,7 @@ open class MainActivity : Activity(), PullButton.Listener {
     private var entrance = Entrance(Entrance.MAIN, "Main")
     private var lockPage: PinPad? = null
     private var lockRequired = false
+    private var afterUnlock: (() -> Unit)? = null
     private var door: LinearLayout? = null
     private lateinit var doorText: android.widget.TextView
     private var armed = false
@@ -1029,7 +1030,13 @@ open class MainActivity : Activity(), PullButton.Listener {
         lockPage?.let { root.removeView(it) }
         lockPage = null
         lockRequired = false
+        afterUnlock = null
         tabs.forEach { it.web?.onResume() }
+    }
+
+    /** Defers an action until the current entrance is unlocked again (for example after a file picker). */
+    internal fun whenUnlockedHere(action: () -> Unit) {
+        if (lockRequired) afterUnlock = action else action()
     }
 
     private fun showLock(title: String, cancel: String, onCancel: () -> Unit, onEntry: (String) -> Boolean) {
@@ -1055,7 +1062,11 @@ open class MainActivity : Activity(), PullButton.Listener {
             }
         }) { pin ->
             val right = entrance.opens(pin)
-            if (right) closeLock()
+            if (right) {
+                val pending = afterUnlock
+                closeLock()
+                pending?.invoke()
+            }
             right
         }
         lockRequired = true
@@ -1133,7 +1144,7 @@ open class MainActivity : Activity(), PullButton.Listener {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && !isPrivate) {
+        if (!isChangingConfigurations && !pendingTabs && !isPrivate) {
             if (expectingExternal) {
                 expectingExternal = false
             } else if (!entrance.temporary && store.flag("clear_exit", false)) {
@@ -1362,9 +1373,14 @@ open class MainActivity : Activity(), PullButton.Listener {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != FILE_REQUEST) return
-        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
-        fileCallback = null
+        when (requestCode) {
+            FILE_REQUEST -> {
+                fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+                fileCallback = null
+            }
+            EXPORT_BACKUP_REQUEST -> finishBackupExport(if (resultCode == RESULT_OK) data?.data else null)
+            IMPORT_BACKUP_REQUEST -> finishBackupImport(if (resultCode == RESULT_OK) data?.data else null)
+        }
     }
 
     // endregion

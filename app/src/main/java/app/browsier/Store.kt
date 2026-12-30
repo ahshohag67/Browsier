@@ -71,4 +71,61 @@ class Store(context: Context, private val readOnly: Boolean = false, name: Strin
     var currentTab: Int
         get() = prefs.getInt("tab", 0)
         set(value) = edit { putInt("tab", value) }
+
+    /** Everything worth keeping in a backup for this entrance. */
+    fun backup(): Map<String, Any> {
+        val out = linkedMapOf<String, Any>()
+        prefs.all.forEach { (key, value) -> if (isBackupKey(key) && value != null) out[key] = value }
+        return out
+    }
+
+    /** Replaces backup-able values, leaving tabs, library, data meter and app-wide values alone. */
+    fun restoreBackup(entries: Map<String, Any>) {
+        if (readOnly) return
+        val editor = prefs.edit()
+        prefs.all.keys.filter { isBackupKey(it) }.forEach { editor.remove(it) }
+        entries.forEach { (key, value) ->
+            if (!isBackupKey(key)) return@forEach
+            when (value) {
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is String -> editor.putString(key, value)
+            }
+        }
+        editor.apply()
+    }
+
+    companion object {
+        private val BACKUP_LINKS = setOf("history", "bookmarks", "shortcuts", "closed_tabs")
+
+        /** Site permissions, open tabs, library files, data meter and app-wide values are not backed up. */
+        fun isBackupKey(key: String): Boolean {
+            if (key == "string_theme" || key == "string_focus_sites") return false
+            if (key in BACKUP_LINKS) return true
+            if (key.startsWith("flag_") || key.startsWith("number_") || key.startsWith("string_") || key.startsWith("button_")) return true
+            if (key.startsWith("long_")) return key != "long_focus_until" && key != "long_adblock_updated"
+            return false
+        }
+
+        fun backupType(key: String): String? = when {
+            key in BACKUP_LINKS -> "string"
+            key.startsWith("flag_") -> "boolean"
+            key.startsWith("number_") -> "int"
+            key.startsWith("long_") -> "long"
+            key.startsWith("string_") || key.startsWith("button_") -> "string"
+            else -> null
+        }
+
+        fun isLinkBackupKey(key: String) = key in BACKUP_LINKS
+
+        fun validLinkJson(raw: String): Boolean = runCatching {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                if (item.opt("t") !is String || item.opt("u") !is String) return@runCatching false
+            }
+            true
+        }.getOrDefault(false)
+    }
 }
