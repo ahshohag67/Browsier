@@ -22,7 +22,12 @@ def nodes():
     return found
 
 def find(label):
-    for text, desc, x, y in nodes():
+    seen = nodes()
+    # An exact label wins, so "Home" is not mistaken for "Add to Home".
+    for text, desc, x, y in seen:
+        if label in (text, desc):
+            return x, y
+    for text, desc, x, y in seen:
         if label in text or label in desc:
             return x, y
     return None
