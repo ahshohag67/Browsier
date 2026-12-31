@@ -83,7 +83,9 @@ def open_url(url, wait=10):
 
 def menu(label, wait=2):
     pull_up()
-    if not find(label):
+    for _ in range(3):
+        if find(label):
+            break
         size = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]
         w, h = int(size[0]), int(size[1])
         adb("shell", "input", "swipe", str(w // 2), str(h // 2), str(w // 2), str(h // 6), "300")
@@ -135,7 +137,9 @@ tap("Update filter lists now", 45); tap("Ad blocker"); tap("Ad blocker"); shot("
 
 def button(label, wait=2):
     """Taps a sheet button, scrolling down to it if needed."""
-    if not find(label):
+    for _ in range(3):
+        if find(label):
+            break
         size = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]
         w, h = int(size[0]), int(size[1])
         adb("shell", "input", "swipe", str(w // 2), str(h * 4 // 5), str(w // 2), str(h // 2), "300")
@@ -165,6 +169,12 @@ else:
     check("back in Main", "Library")
 check("back to normal", "Library")
 tap("Data"); shot("12-data"); check("data meter", "Data used"); back()
+
+menu("Quick notes"); shot("13-notes"); check("notes open", "New note"); back()
+menu("Time Machine"); shot("14-time"); check("time machine opens", "Recently closed"); back()
+menu("Focus mode"); shot("15-focus"); check("focus mode opens", "Sites to block"); back()
+menu("Read aloud", 4); shot("16-read"); back() if not find("Library") else None
+menu("Settings"); button("Theme"); tap("Dark", 5); shot("17-dark"); check("theme change keeps the app open", "Library")
 
 log = adb("logcat", "-d")
 open(f"{OUT}/logcat.txt", "w").write(log)

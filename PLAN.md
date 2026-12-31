@@ -40,7 +40,7 @@ Tick a box only after it works on a real phone.
 ## Rule for anyone (person or AI) continuing this
 Work in small steps, keep the build green, update this file after each step.
 
-## Current state (2026-12-30, version 0.5)
+## Current state (2026-12-31, version 0.6)
 - Branch `v1`. New design (bar, gestures, search, site menu, grouped menu) and entrances are in the app.
   Not yet tested on a phone.
 - Entrances (`Entrances.kt`, `EntranceScreens.kt`): own WebView profile, tabs, history, bookmarks, settings,
@@ -48,6 +48,11 @@ Work in small steps, keep the build green, update this file after each step.
   third-party cookies always blocked; IP address unchanged). PIN lock (screen lock only, not encryption).
   Needs a WebView with multi-profile support (`androidx.webkit`); older ones keep the separate private window.
 - Shared by all entrances: download list and files, ad blocker, data meter.
+- Settings are grouped by category and add theme, pop-up blocking, images, autoplay, desktop default,
+  open-app links, clear on exit and backup export/import (backups are not encrypted).
+- Tools: Save as PDF, screenshot, read aloud, voice search, quick notes, Time Machine, focus mode, add to home
+  (`Tools.kt`, `ReadAloud.kt`, `Notes.kt`, `TimeMachine.kt`, `FocusMode.kt`, `AddToHome.kt`).
+  Written by DeepSeek, reviewed by Claude.
 - Font is the system sans (the preview's Manrope is not bundled).
 
 ## Who writes what
@@ -62,7 +67,7 @@ Claude wires them into MainActivity and owns every file outside `features/`. Tas
 | `PageScripts.kt` | `object PageScripts { val HIGHLIGHTER: String; val COOKIE_REJECT: String; val DARK_PAGES: String }` |
 
 ## Remaining work
-- Stage 2: home page settings (fully customisable home), theme choice, MISTPIER blog (off until a link is given).
+- Stage 2: home page settings (fully customisable home), MISTPIER blog (off until a link is given).
 - Saved passwords kept in Main and offered in other entrances.
 - Then: download manager upgrades, media detection and audio+video join, merging duplicate features.
 - Licence, release signing key, fixes from phone testing.

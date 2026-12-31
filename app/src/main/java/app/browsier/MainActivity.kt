@@ -141,9 +141,10 @@ open class MainActivity : Activity(), PullButton.Listener {
             super.attachBaseContext(newBase)
             return
         }
-        val config = Configuration(newBase.resources.configuration)
+        val config = Configuration()
+        config.fontScale = 0f
         val night = if (mode == AppTheme.DARK) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-        config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+        config.uiMode = night
         applyOverrideConfiguration(config)
         super.attachBaseContext(newBase)
     }
@@ -664,7 +665,10 @@ open class MainActivity : Activity(), PullButton.Listener {
     private fun openPrivate() {
         if (!Entrances.supported()) {
             // Older WebView: fall back to the separate private window.
-            if (Build.VERSION.SDK_INT >= 28) startActivity(Intent(this, PrivateActivity::class.java)) else needNewerWebView()
+            if (Build.VERSION.SDK_INT >= 28) {
+                expectingExternal = true
+                startActivity(Intent(this, PrivateActivity::class.java))
+            } else needNewerWebView()
             return
         }
         if (entrance.temporary) return toast("This entrance is already private")
@@ -695,6 +699,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         web.settings.loadsImagesAutomatically = images
         web.settings.blockNetworkImage = !images
         web.settings.mediaPlaybackRequiresUserGesture = !store.flag("autoplay", false)
+        web.settings.javaScriptCanOpenWindowsAutomatically = !store.flag("popups", true)
         web.settings.textZoom = store.number("zoom", 100)
         cookies().setAcceptThirdPartyCookies(web, entrance.kind != Entrance.IDENTITY && !store.flag("block3p", true))
     }
@@ -1264,7 +1269,7 @@ open class MainActivity : Activity(), PullButton.Listener {
         rememberClosed(tab.title, tab.url)
         destroy(tab)
         tabs.removeAt(index)
-        if (tabs.isEmpty()) tabs += Tab()
+        if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
         index = (index - 1).coerceAtLeast(0)
         show()
         pageHost.alpha = 0.2f
@@ -1428,12 +1433,13 @@ open class MainActivity : Activity(), PullButton.Listener {
             override fun onCloseWindow(window: WebView) {
                 val at = tabs.indexOfFirst { it.web === window }
                 if (at < 0) return
+                val closingCurrent = at == index
                 destroy(tabs[at])
                 tabs.removeAt(at)
-                if (tabs.isEmpty()) tabs += Tab()
-                index = index.coerceAtMost(tabs.lastIndex)
-                if (at == index || at < index) show()
-                updateBar()
+                if (tabs.isEmpty()) tabs += Tab(desktop = desktopDefault())
+                if (at < index) index--
+                index = index.coerceIn(0, tabs.lastIndex)
+                if (closingCurrent) show() else updateBar()
             }
 
             override fun onPermissionRequest(request: PermissionRequest) = permissions.request(request)
@@ -1504,7 +1510,7 @@ open class MainActivity : Activity(), PullButton.Listener {
             }
             EXPORT_BACKUP_REQUEST -> finishBackupExport(if (resultCode == RESULT_OK) data?.data else null)
             IMPORT_BACKUP_REQUEST -> finishBackupImport(if (resultCode == RESULT_OK) data?.data else null)
-            VOICE_REQUEST -> finishVoiceSearch(resultCode, data)
+            VOICE_REQUEST -> whenUnlockedHere { finishVoiceSearch(resultCode, data) }
         }
     }
 
