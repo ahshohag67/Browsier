@@ -99,8 +99,15 @@ adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk", check=True)
 adb("shell", "pm", "grant", "app.browsier", "android.permission.POST_NOTIFICATIONS")
 adb("logcat", "-G", "16M")
 adb("logcat", "-c")
+# The emulator's own apps sometimes hang; their "isn't responding" box would cover Browsier.
+adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
+adb("shell", "am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS")
 adb("shell", "am", "start", "-W", "-n", "app.browsier/.MainActivity")
 time.sleep(8)
+if find("isn't responding"):
+    tap("Close app", 3)
+    adb("shell", "am", "start", "-W", "-n", "app.browsier/.MainActivity")
+    time.sleep(3)
 print("NOTE webview:", [l.strip() for l in adb("shell", "dumpsys", "webviewupdate").splitlines() if "Current WebView" in l])
 shot("01-home"); check("home opens", "Library")
 
