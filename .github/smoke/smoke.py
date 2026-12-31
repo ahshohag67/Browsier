@@ -33,6 +33,9 @@ def state(tag):
 
 def why():
     state("failure, pid " + adb("shell", "pidof", "app.browsier").strip())
+    print("DUMP", adb("shell", "uiautomator", "dump", "/sdcard/ui.xml").strip())
+    print("SEEN", [t or d for t, d, x, y in nodes() if t or d][:60])
+    shot("00-failure")
     keep = re.compile(r"app\.browsier|Fatal signal|FATAL|backtrace|DEBUG  *:|has died|Force")
     print("\n".join([l for l in adb("logcat", "-d").splitlines() if keep.search(l) and "uiautomator" not in l][-80:]))
 
@@ -156,7 +159,7 @@ else:
     check("back to normal", "Library")
 
     # drag the bar past the middle of the screen
-    at = find("Pull up for tabs")
+    at = find("Pull up for tabs") or (0, 0)
     size = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]
     adb("shell", "input", "swipe", str(at[0]), str(at[1]), str(at[0]), str(int(size[1]) // 4), "500")
     time.sleep(4)
