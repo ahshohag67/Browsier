@@ -1332,7 +1332,7 @@ open class MainActivity : Activity(), PullButton.Listener {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            supportMultipleWindows = true
+            setSupportMultipleWindows(true)
         }
         web.importantForAutofill =
             if (isPrivate) View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else View.IMPORTANT_FOR_AUTOFILL_YES

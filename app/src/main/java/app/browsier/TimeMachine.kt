@@ -116,13 +116,13 @@ private fun MainActivity.saveTabSetSheet() {
             val sets = loadTabSets(store).filter { it.name != name }.toMutableList()
             sets.add(0, TabSet(name, current))
             saveTabSets(store, sets)
-            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
+            (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
             timeMachineSheet()
         }, margin = 4)
         box.add(button("Cancel") { timeMachineSheet() }, margin = 4)
         field.requestFocus()
         field.postDelayed({
-            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0)
+            (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0)
         }, 150)
     }
 }

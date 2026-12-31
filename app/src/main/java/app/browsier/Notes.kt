@@ -116,13 +116,13 @@ private fun MainActivity.noteEditor() {
             val list = loadNotes(store).toMutableList()
             list.add(0, note)
             saveNotes(store, list)
-            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
+            (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
             notesSheet()
         }, margin = 4)
         box.add(button("Cancel") { notesSheet() }, margin = 4)
         field.requestFocus()
         field.postDelayed({
-            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0)
+            (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0)
         }, 160)
     }
 }

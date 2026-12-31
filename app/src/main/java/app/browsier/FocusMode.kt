@@ -107,7 +107,7 @@ fun MainActivity.focusSheet() {
                     list.add(site)
                     saveFocusSites(meter, list)
                 }
-                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
+                (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
                 focusSheet()
             }, margin = 4)
             box.add(button("Start $FOCUS_MINUTES minutes", color(R.color.brand), color(R.color.on_brand)) {
@@ -122,7 +122,7 @@ fun MainActivity.focusSheet() {
                     }
                 }
                 if (loadFocusSites(meter).isEmpty()) return@button toast("Add a site first")
-                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
+                (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
                 meter.setLong("focus_until", System.currentTimeMillis() + FOCUS_MINUTES * 60 * 1000L)
                 focusWasActive = true
                 dropBlockedTabs()
